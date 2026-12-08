@@ -5,7 +5,7 @@
 <p align="center">
 <a href="https://addons.mozilla.org/en-US/firefox/addon/volume-control-boost-volume/"><img src="https://user-images.githubusercontent.com/585534/107280546-7b9b2a00-6a26-11eb-8f9f-f95932f4bfec.png" alt="Get Volume Control for Firefox"></a>
 <a href="https://microsoftedge.microsoft.com/addons/detail/ipbghdjdmefdioebhaneohmkidjakfbc"><img src="https://user-images.githubusercontent.com/585534/107280673-a5ece780-6a26-11eb-9cc7-9fa9f9f81180.png" alt="Get Volume Control for Microsoft Edge"></a>
-<a href="https://chaython.github.io/volumecontrol/tampermonkey/volume-control.user.js"><img src="https://img.shields.io/badge/Tampermonkey-Install%20Userscript-2f9e44?logo=tampermonkey&logoColor=white&style=for-the-badge" alt="Install Volume Control userscript"></a>
+<a href="https://chaython.github.io/volumecontrol/tampermonkey/volume-control.user.js"><img src="https://raw.githubusercontent.com/Chaython/volumecontrol/master/docs/tampermonkey-install.svg" alt="Install Volume Control userscript"></a>
 </p>
 
 ***
