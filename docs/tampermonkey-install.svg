@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="170" height="48" viewBox="0 0 170 48" role="img" aria-label="Tampermonkey Install Userscript">
+  <title>Tampermonkey — Install Userscript</title>
+  <rect width="170" height="48" rx="5" fill="#2f9e44"/>
+  <rect x="1" y="1" width="168" height="46" rx="4" fill="none" stroke="#ffffff" stroke-opacity=".18"/>
+  <text x="85" y="18" fill="#ffffff" font-family="Verdana,DejaVu Sans,sans-serif" font-size="10" font-weight="700" letter-spacing="1.1" text-anchor="middle">TAMPERMONKEY</text>
+  <path d="M18 24.5h134" stroke="#ffffff" stroke-opacity=".35"/>
+  <text x="85" y="38" fill="#ffffff" font-family="Verdana,DejaVu Sans,sans-serif" font-size="12" font-weight="700" text-anchor="middle">Install Userscript</text>
+</svg>
