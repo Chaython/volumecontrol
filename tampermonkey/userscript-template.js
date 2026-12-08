@@ -1725,6 +1725,13 @@
         function setOpen(v) {
             open = v;
             popupWrap.classList.toggle('vc-tm-open', open);
+            // Keep the popup operable even if the page's CSP blocks both
+            // injected and constructable Shadow DOM stylesheets.
+            if (styleFailureReported) {
+                popupWrap.style.opacity = open ? '1' : '0';
+                popupWrap.style.pointerEvents = open ? 'auto' : 'none';
+                popupWrap.style.transform = open ? 'none' : 'translateY(6px)';
+            }
             if (open) {
                 refresh();
                 try { slider.focus({ preventScroll: true }); } catch (e) {}
