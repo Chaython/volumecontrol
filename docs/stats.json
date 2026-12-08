@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-07T21:59:03.013Z",
+  "generatedAt": "2026-12-08T20:37:12.645Z",
   "repository": "Chaython/volumecontrol",
   "firefox": {
     "status": "available",
     "addonName": {
       "en-CA": "Volume Control [Boost volume]"
     },
-    "averageDailyUsers": 81211,
-    "weeklyDownloads": 2989,
+    "averageDailyUsers": 81409,
+    "weeklyDownloads": 3032,
     "rating": 3.8349,
     "url": "https://addons.mozilla.org/en-US/firefox/addon/volume-control-boost-volume/"
   },
@@ -16,7 +16,7 @@
     "status": "available",
     "extensionId": "ipbghdjdmefdioebhaneohmkidjakfbc",
     "url": "https://microsoftedge.microsoft.com/addons/detail/ipbghdjdmefdioebhaneohmkidjakfbc",
-    "activeInstallCount": 710,
+    "activeInstallCount": 718,
     "rating": 4,
     "ratingCount": 4,
     "version": "7.0",
@@ -32,11 +32,6 @@
     "traffic": {
       "status": "available",
       "views": [
-        {
-          "timestamp": "2026-11-23T00:00:00Z",
-          "count": 16,
-          "uniques": 12
-        },
         {
           "timestamp": "2026-11-24T00:00:00Z",
           "count": 10,
@@ -101,16 +96,16 @@
           "timestamp": "2026-12-06T00:00:00Z",
           "count": 9,
           "uniques": 5
+        },
+        {
+          "timestamp": "2026-12-07T00:00:00Z",
+          "count": 3,
+          "uniques": 2
         }
       ],
-      "totalViews": 125,
-      "uniqueVisitors": 78,
+      "totalViews": 112,
+      "uniqueVisitors": 67,
       "clones": [
-        {
-          "timestamp": "2026-11-23T00:00:00Z",
-          "count": 12,
-          "uniques": 8
-        },
         {
           "timestamp": "2026-11-24T00:00:00Z",
           "count": 21,
@@ -175,15 +170,20 @@
           "timestamp": "2026-12-06T00:00:00Z",
           "count": 26,
           "uniques": 17
+        },
+        {
+          "timestamp": "2026-12-07T00:00:00Z",
+          "count": 15,
+          "uniques": 10
         }
       ],
-      "totalClones": 227,
-      "uniqueCloners": 126,
+      "totalClones": 230,
+      "uniqueCloners": 128,
       "referrers": [
         {
           "referrer": "Google",
-          "count": 33,
-          "uniques": 26
+          "count": 27,
+          "uniques": 22
         },
         {
           "referrer": "prod.outgoing.prod.webservices.mozgcp.net",
