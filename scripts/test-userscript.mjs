@@ -38,3 +38,11 @@ test('generated userscript has no unresolved build placeholders and parses', () 
   assert.match(generated, /@version\s+\d+(?:\.\d+){1,3}/);
   new Script(generated, { filename: 'volume-control.user.js' });
 });
+
+
+test('userscript exposes a hide button and Alt+Shift+H overlay visibility toggle', () => {
+  assert.match(template, /id="hide-overlay"/);
+  assert.match(template, /toggleOverlayVisibility/);
+  assert.match(template, /key === 'h' \|\| key === 'H'/);
+  assert.match(template, /Toggle Volume Control overlay visibility/);
+});
