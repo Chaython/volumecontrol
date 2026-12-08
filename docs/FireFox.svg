@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="216" height="78" viewBox="0 0 216 78" role="img" aria-label="Get the Add-on for Firefox">
+  <defs>
+    
+    <radialGradient id="ff-globe" cx="62%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#9059ff" />
+      <stop offset="55%" stop-color="#592acb" />
+      <stop offset="100%" stop-color="#2b126b" />
+    </radialGradient>
+
+    
+    <linearGradient id="ff-flame" x1="80%" y1="10%" x2="15%" y2="90%">
+      <stop offset="0%" stop-color="#ffea3b" />
+      <stop offset="32%" stop-color="#ff980e" />
+      <stop offset="70%" stop-color="#ff3b1d" />
+      <stop offset="100%" stop-color="#b80047" />
+    </linearGradient>
+
+    
+    <linearGradient id="ff-tail" x1="50%" y1="0%" x2="20%" y2="100%">
+      <stop offset="0%" stop-color="#fff44f" />
+      <stop offset="65%" stop-color="#ff980e" />
+      <stop offset="100%" stop-color="#ff4f1f" />
+    </linearGradient>
+
+    
+    <linearGradient id="ff-head" x1="15%" y1="20%" x2="90%" y2="85%">
+      <stop offset="0%" stop-color="#ff980e" />
+      <stop offset="60%" stop-color="#ff551a" />
+      <stop offset="100%" stop-color="#d70040" />
+    </linearGradient>
+  </defs>
+
+  
+  <rect x="0.75" y="0.75" width="214.5" height="76.5" fill="#000000" stroke="#d2d2d2" stroke-width="1.5" />
+
+  
+  <g transform="translate(16, 17) scale(0.44)">
+    
+    <circle cx="51" cy="53" r="31" fill="url(#ff-globe)" />
+
+    
+    <path d="M 65 8
+             C 85 20, 96 42, 93 64
+             C 90 85, 71 98, 48 97
+             C 24 96, 7 78, 7 53
+             C 7 38, 14 25, 24 17
+             L 27 29
+             L 36 22
+             C 37 29, 43 34, 49 36
+             C 42 39, 37 42, 34 46
+             C 27 54, 28 69, 39 76
+             C 51 83, 68 78, 74 65
+             C 79 53, 75 37, 64 29
+             C 68 21, 68 13, 65 8 Z" fill="url(#ff-flame)" />
+
+    
+    <path d="M 65 8
+             C 77 18, 84 33, 81 49
+             C 79 58, 73 65, 66 69
+             C 74 60, 76 45, 68 33
+             C 63 26, 61 17, 65 8 Z" fill="url(#ff-tail)" />
+
+    
+    <path d="M 24 17
+             L 27 29
+             L 36 22
+             C 37 29, 43 34, 49 36
+             C 43 39, 37 41, 33 44
+             C 26 49, 25 60, 31 68
+             C 19 63, 13 48, 17 33
+             C 18 27, 21 21, 24 17 Z" fill="url(#ff-head)" />
+  </g>
+
+  
+  <text x="72" y="31" fill="#ffffff" font-family="&#39;Segoe UI&#39;, -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400">
+    Get the Add-on
+  </text>
+  <text x="71" y="57" fill="#ffffff" font-family="&#39;Segoe UI&#39;, -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="23.5" font-weight="600" letter-spacing="-0.3">
+    Firefox
+  </text>
+</svg>
