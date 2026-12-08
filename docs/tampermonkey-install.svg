@@ -1,8 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="170" height="48" viewBox="0 0 170 48" role="img" aria-label="Tampermonkey Install Userscript">
+<svg xmlns="http://www.w3.org/2000/svg" width="250" height="48" viewBox="0 0 250 48" role="img" aria-label="Tampermonkey Install Userscript">
   <title>Tampermonkey — Install Userscript</title>
-  <rect width="170" height="48" rx="5" fill="#2f9e44"/>
-  <rect x="1" y="1" width="168" height="46" rx="4" fill="none" stroke="#ffffff" stroke-opacity=".18"/>
-  <text x="85" y="18" fill="#ffffff" font-family="Verdana,DejaVu Sans,sans-serif" font-size="10" font-weight="700" letter-spacing="1.1" text-anchor="middle">TAMPERMONKEY</text>
-  <path d="M18 24.5h134" stroke="#ffffff" stroke-opacity=".35"/>
-  <text x="85" y="38" fill="#ffffff" font-family="Verdana,DejaVu Sans,sans-serif" font-size="12" font-weight="700" text-anchor="middle">Install Userscript</text>
+  <rect width="250" height="48" rx="5" fill="#111111"/>
+  <rect x="1" y="1" width="248" height="46" rx="4" fill="none" stroke="#3c3c3c"/>
+  <rect x="1" y="1" width="48" height="46" rx="4" fill="#202020"/>
+  <path fill="#a4d037" d="M24 6.5c-4.1 0-7.2 1.8-9.1 4.9-1.4-.4-3 .1-4.1 1.3-2.5 2.7-1.4 7.2 1.7 8.5-.3 1.1-.5 2.3-.5 3.5 0 8 5.3 14 12 14s12-6 12-14c0-1.2-.2-2.4-.5-3.5 3.1-1.3 4.2-5.8 1.7-8.5-1.1-1.2-2.7-1.7-4.1-1.3C31.2 8.3 28.1 6.5 24 6.5Z"/>
+  <path fill="#202020" d="M17.5 19.5c1.7-1.5 4.1-1.5 5.5.1.6.7.6 1.8-.1 2.4-.7.6-1.6.4-2.1-.2-.5-.6-1.2-.6-1.8-.1-.6.5-1.4.5-1.9-.1-.5-.6-.3-1.5.4-2.1Zm15 0c-1.7-1.5-4.1-1.5-5.5.1-.6.7-.6 1.8.1 2.4.7.6 1.6.4 2.1-.2.5-.6 1.2-.6 1.8-.1.6.5 1.4.5 1.9-.1.5-.6.3-1.5-.4-2.1ZM18.5 28.2c1.4-1.2 3.1-1.8 5.5-1.8s4.1.6 5.5 1.8c-1.2 2.5-3.1 3.8-5.5 3.8s-4.3-1.3-5.5-3.8Z"/>
+  <text x="61" y="20" fill="#a4d037" font-family="Verdana,DejaVu Sans,sans-serif" font-size="12" font-weight="700" letter-spacing=".5">TAMPERMONKEY</text>
+  <text x="61" y="36" fill="#ffffff" font-family="Verdana,DejaVu Sans,sans-serif" font-size="12" font-weight="700">Install Userscript</text>
+  <path d="M237 16v16" stroke="#a4d037" stroke-width="2" stroke-linecap="round"/>
 </svg>
