@@ -344,6 +344,16 @@ export default function Home() {
               Microsoft Edge
             </a>
             <a
+              href={asset("/tampermonkey/volume-control.user.js")}
+              target="_blank"
+              rel="noreferrer"
+              title="Opens the Tampermonkey install prompt"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full border border-emerald-700/70 bg-emerald-600/15 hover:bg-emerald-600/25 hover:border-emerald-500 text-emerald-300 text-sm font-semibold transition-colors"
+            >
+              <Puzzle className="w-4 h-4" />
+              Install userscript
+            </a>
+            <a
               href="https://github.com/Chaython/volumecontrol"
               target="_blank"
               rel="noreferrer"

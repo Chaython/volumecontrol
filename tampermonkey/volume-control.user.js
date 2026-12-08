@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Volume Control — Per-Site Volume Booster
 // @namespace    https://github.com/Chaython/volumecontrol
-// @version      7.1.8
+// @version      7.1.9
 // @description  Real per-site volume control from the Volume Control browser extension: ±32 dB boost, music/adaptive normalizer, mono down-mix and a safety limiter — running the extension's actual page-audio-hook engine on any site.
 // @author       Chaython
 // @license      ISC
@@ -14,7 +14,9 @@
 // @grant        GM_listValues
 // @grant        GM_addValueChangeListener
 // @grant        GM_registerMenuCommand
+// @grant        GM_addElement
 // @grant        unsafeWindow
+// @sandbox      JavaScript
 // @icon         https://chaython.github.io/volumecontrol/vc/ico.svg
 // @homepageURL  https://chaython.github.io/volumecontrol/
 // @supportURL   https://github.com/Chaython/volumecontrol/issues
@@ -762,15 +764,34 @@
     }
 
     function injectEngineInline() {
-        // Exactly what the extension does: a MAIN-world <script> at
-        // document_start. Blocked by strict page CSP on some sites.
+        // Prefer Tampermonkey's CSP-aware page-element API. Unlike appending a
+        // script created in the userscript sandbox, GM_addElement is explicitly
+        // designed to inject script elements on pages with restrictive CSP.
+        try {
+            if (typeof GM_addElement === 'function') {
+                var injected = GM_addElement('script', {
+                    type: 'text/javascript',
+                    textContent: ENGINE_SOURCE
+                });
+                if (injected) {
+                    injected.remove();
+                    return true;
+                }
+            }
+        } catch (e) {
+            console.warn('[VolumeControl/Tampermonkey] GM_addElement engine injection failed:', e);
+        }
+        // Compatibility fallback for other userscript managers / test harness.
         try {
             var s = document.createElement('script');
             s.textContent = ENGINE_SOURCE;
             (document.head || document.documentElement).appendChild(s);
             s.remove();
             return true;
-        } catch (e) { return false; }
+        } catch (e) {
+            console.warn('[VolumeControl/Tampermonkey] inline engine injection failed:', e);
+            return false;
+        }
     }
 
     function injectEngineSandbox() {
@@ -782,7 +803,10 @@
             var fn = new Function('window', 'self', 'globalThis', ENGINE_SOURCE);
             fn(w, w, w);
             return true;
-        } catch (e) { return false; }
+        } catch (e) {
+            console.warn('[VolumeControl/Tampermonkey] unsafeWindow engine fallback failed:', e);
+            return false;
+        }
     }
 
     function bootEngine() {
@@ -1036,9 +1060,23 @@
         host.style.cssText = 'position:fixed;z-index:2147483647;right:18px;bottom:18px;width:42px;height:42px;visibility:hidden;';
         var shadow = host.attachShadow({ mode: 'open' });
 
-        var style = document.createElement('style');
-        style.textContent = POPUP_CSS + FLOATING_CSS + ADVANCED_CSS;
-        shadow.appendChild(style);
+        var style = null;
+        var combinedCss = POPUP_CSS + FLOATING_CSS + ADVANCED_CSS;
+        // Use Tampermonkey's DOM insertion helper for Shadow DOM styles too.
+        // It avoids the page's style-src restrictions where the manager can
+        // safely create the element on our behalf.
+        try {
+            if (typeof GM_addElement === 'function') {
+                style = GM_addElement(shadow, 'style', { textContent: combinedCss });
+            }
+        } catch (e) {
+            console.warn('[VolumeControl/Tampermonkey] GM_addElement stylesheet insertion failed:', e);
+        }
+        if (!style) {
+            style = document.createElement('style');
+            style.textContent = combinedCss;
+            shadow.appendChild(style);
+        }
 
         // ---- floating button (the "toolbar icon") ---------------------------
         var btn = document.createElement('button');
@@ -1066,12 +1104,14 @@
         // (re)attached and on the 2 s heartbeat.
         function styleInEffect() {
             try {
-                return host.isConnected && getComputedStyle(btn).position === 'absolute';
+                return host.isConnected && getComputedStyle(btn).position === 'absolute'
+                    && getComputedStyle(popupWrap).position === 'absolute';
             } catch (e) { return false; }
         }
         var sheetAdopted = false;
         var styleTimer = 0;
         var styleTries = 0;
+        var styleFailureReported = false;
         function guardStyle() {
             clearTimeout(styleTimer);
             var ok = styleInEffect();
@@ -1084,12 +1124,23 @@
                 } catch (e) { /* constructable sheets unsupported — keep waiting */ }
                 ok = styleInEffect();
             }
-            var want = ok ? '' : 'hidden';
-            if (host.style.visibility !== want) host.style.visibility = want;
-            if (ok) {
+            // Never hide the only entry point to the feature. If both style
+            // mechanisms fail, the button remains usable with a compact inline
+            // fallback instead of silently disappearing on every page.
+            host.style.visibility = 'visible';
+            if (!ok) {
+                btn.style.cssText = 'position:absolute;right:0;bottom:0;width:42px;height:42px;z-index:1;' +
+                    'display:flex;align-items:center;justify-content:center;padding:0;border:1px solid #888;' +
+                    'border-radius:50%;background:#202124;color:#fff;box-shadow:0 2px 10px rgba(0,0,0,.35);cursor:pointer;';
+                popupWrap.style.cssText = 'position:absolute;right:0;bottom:52px;width:420px;max-width:calc(100vw - 24px);' +
+                    'pointer-events:none;opacity:0;z-index:2;';
+                if (!styleFailureReported) {
+                    styleFailureReported = true;
+                    console.warn('[VolumeControl/Tampermonkey] Popup stylesheet could not be applied; using the visible-button fallback.');
+                }
+                if (styleTries++ < 12) styleTimer = setTimeout(guardStyle, Math.min(100 * styleTries, 1000));
+            } else {
                 styleTries = 0;
-            } else if (styleTries++ < 12) {
-                styleTimer = setTimeout(guardStyle, Math.min(100 * styleTries, 1000));
             }
             return ok;
         }
@@ -1674,6 +1725,13 @@
         function setOpen(v) {
             open = v;
             popupWrap.classList.toggle('vc-tm-open', open);
+            // Keep the popup operable even if the page's CSP blocks both
+            // injected and constructable Shadow DOM stylesheets.
+            if (styleFailureReported) {
+                popupWrap.style.opacity = open ? '1' : '0';
+                popupWrap.style.pointerEvents = open ? 'auto' : 'none';
+                popupWrap.style.transform = open ? 'none' : 'translateY(6px)';
+            }
             if (open) {
                 refresh();
                 try { slider.focus({ preventScroll: true }); } catch (e) {}
@@ -1783,7 +1841,10 @@
         // vanish for the rest of the page's life. Heartbeat re-attach.
         setInterval(function () {
             try {
-                if (!document.contains(host)) document.documentElement.appendChild(host);
+                if (!document.contains(host)) {
+                    var target = document.documentElement || document.body;
+                    if (target) target.appendChild(host);
+                }
                 guardStyle();
             } catch (e) { /* page blocked the move — retry next tick */ }
         }, 2000);
@@ -1909,7 +1970,9 @@
         }
         refresh();
 
-        document.documentElement.appendChild(host);
+        var mountTarget = document.documentElement || document.body;
+        if (!mountTarget) throw new Error('Document root is not available yet');
+        mountTarget.appendChild(host);
         guardStyle();
         return {
             refresh: refresh,
@@ -2126,7 +2189,7 @@
         '    </div>' +
         '    <div class="vc-adv-section">' +
         '      <div class="vc-adv-h">About</div>' +
-        '      <div class="vc-adv-row vc-adv-about"><span>About Volume Control <strong>v7.1.7</strong></span>' +
+        '      <div class="vc-adv-row vc-adv-about"><span>About Volume Control <strong>v7.1.9</strong></span>' +
         '        <a class="vc-adv-site" href="https://chaython.github.io/volumecontrol/" target="_blank" rel="noreferrer">chaython.github.io/volumecontrol \u2197</a></div>' +
         '      <div class="vc-adv-hint">Open Source project hosted on GitHub. Developed by Chaython.</div>' +
         '    </div>' +
@@ -2388,22 +2451,47 @@
     setInterval(watchStorage, 5000);
 
     if (IS_TOP_FRAME) {
+        var uiRetryTimer = null;
+        var uiRetryCount = 0;
         var startUI = function () {
-            if (ui) return;
-            try { ui = buildUI(); } catch (e) { /* page blocks DOM insertion */ }
+            if (ui) {
+                if (uiRetryTimer) clearInterval(uiRetryTimer);
+                uiRetryTimer = null;
+                return;
+            }
+            if (!document.documentElement && !document.body) return;
+            try {
+                ui = buildUI();
+            } catch (e) {
+                console.warn('[VolumeControl/Tampermonkey] Floating UI initialization failed; will retry:', e);
+                return;
+            }
+            if (uiRetryTimer) clearInterval(uiRetryTimer);
+            uiRetryTimer = null;
             // First run after install or update: open the popup once and
             // pulse the button, so the GUI is impossible to miss.
-            if (ui && store.get('vc-first-run', true)) {
+            if (store.get('vc-first-run', true)) {
                 store.set('vc-first-run', false);
                 setTimeout(function () {
-                    try { ui.pulse(); ui.setOpen(true); } catch (e) {}
+                    try { ui.pulse(); ui.setOpen(true); }
+                    catch (e) { console.warn('[VolumeControl/Tampermonkey] First-run popup could not open:', e); }
                 }, 650);
             }
         };
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', startUI, { once: true });
-        } else {
-            startUI();
+        // document-start scripts can run before <html> exists, and some pages
+        // replace their initial document during navigation. Retry until the UI
+        // mounts instead of permanently losing the button after one failure.
+        startUI();
+        if (!ui) {
+            uiRetryTimer = setInterval(function () {
+                if (ui || ++uiRetryCount > 120) {
+                    clearInterval(uiRetryTimer);
+                    uiRetryTimer = null;
+                    if (!ui) console.error('[VolumeControl/Tampermonkey] Could not mount the floating UI after 60 seconds.');
+                    return;
+                }
+                startUI();
+            }, 500);
         }
     }
 })();

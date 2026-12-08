@@ -21,6 +21,9 @@ way the extension does; only the surrounding machinery is replaced:
 
 ## Install
 
+**Edge / Chromium troubleshooting:** the userscript now requests Tampermonkey's `JavaScript` sandbox for `unsafeWindow`, uses `GM_addElement` for CSP-aware engine and Shadow DOM stylesheet injection, and keeps a visible inline-styled button if page styles cannot be applied. UI mounting retries during early document startup. If Tampermonkey still reports injection failures, verify the extension is enabled for the current Edge profile and that `edge://extensions` has **Allow access to file URLs** only if testing local files; ordinary HTTP(S) pages require site access to be allowed.
+
+
 - **One-click** (served from the live site, always current):
   <https://chaython.github.io/volumecontrol/tampermonkey/volume-control.user.js>
 - **Raw from master:**
