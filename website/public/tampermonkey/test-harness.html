@@ -2,6 +2,9 @@
 <html>
 <head>
 <meta charset="utf-8">
+<!-- Match YouTube's Trusted Types enforcement so the real generated UI is
+     exercised against the same HTML-sink restrictions during browser tests. -->
+<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">
 <title>Userscript test harness — Volume Control</title>
 <style>
   body { font-family: system-ui, sans-serif; margin: 40px; color: #222; }

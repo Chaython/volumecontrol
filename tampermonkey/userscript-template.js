@@ -135,6 +135,31 @@
         return s;
     }
 
+    // YouTube enforces Trusted Types for HTML injection sinks. The two markup
+    // strings used by the floating UI are static, developer-owned constants;
+    // never pass page or user-controlled data through this policy. A unique
+    // name avoids collisions if a page loads more than one copy of the script.
+    var trustedHTMLPolicy = null;
+    var trustedHTMLPolicyAttempted = false;
+    var trustedHTMLPolicyName = 'volume-control-' + makeToken();
+    function trustedHTML(html) {
+        var tt = null;
+        try { tt = window.trustedTypes; } catch (e) { /* unsupported/blocked */ }
+        if (!tt || typeof tt.createPolicy !== 'function') return html;
+        if (!trustedHTMLPolicyAttempted) {
+            trustedHTMLPolicyAttempted = true;
+            try {
+                trustedHTMLPolicy = tt.createPolicy(trustedHTMLPolicyName, {
+                    createHTML: function (value) { return value; }
+                });
+            } catch (e) {
+                // If policy creation is disallowed, returning the string below
+                // preserves the browser's normal default-policy/CSP behavior.
+            }
+        }
+        return trustedHTMLPolicy ? trustedHTMLPolicy.createHTML(html) : html;
+    }
+
     // ============================================================= settings
     // Same per-site shape the extension persists (volume/mono/mute/normalize),
     // plus the site's "Active" (exclusion) flag and the global normalizer
@@ -1084,11 +1109,11 @@
         btn.type = 'button';
         btn.title = 'Volume Control (Alt+Shift+P)';
         btn.setAttribute('aria-label', 'Volume Control');
-        btn.innerHTML =
+        btn.innerHTML = trustedHTML(
             '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">' +
             '<path d="M3 9v6h4l5 5V4L7 9H3z" fill="currentColor"/>' +
             '<path d="M14 8a5 5 0 0 1 0 8M16.5 5.5a9 9 0 0 1 0 13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' +
-            '</svg><span class="vc-tm-badge" aria-hidden="true"></span>';
+            '</svg><span class="vc-tm-badge" aria-hidden="true"></span>');
         shadow.appendChild(btn);
 
         var badge = btn.querySelector('.vc-tm-badge');
@@ -1148,7 +1173,7 @@
         // ---- popup (popup.html structure, popup.css classes) ----------------
         var popupWrap = document.createElement('div');
         popupWrap.className = 'vc-popup-anchor';
-        popupWrap.innerHTML = POPUP_HTML + ADVANCED_HTML;
+        popupWrap.innerHTML = trustedHTML(POPUP_HTML + ADVANCED_HTML);
         shadow.appendChild(popupWrap);
         var root = popupWrap.querySelector('.vc-popup.vc-main');
         var advRoot = popupWrap.querySelector('.vc-advanced');
@@ -1398,7 +1423,7 @@
         }
         function renderAccessList() {
             var entries = lists.whitelistMode ? lists.whitelist : lists.blocklist;
-            advSiteList.innerHTML = '';
+            advSiteList.replaceChildren();
             entries.forEach(function (entry) {
                 var row = document.createElement('div');
                 row.className = 'vc-adv-entry' + (entryMatchesUrl(entry, PAGE_URL) ? ' vc-current' : '');
@@ -1500,7 +1525,7 @@
             return rm;
         }
         function renderMemoryList() {
-            advMemoryList.innerHTML = '';
+            advMemoryList.replaceChildren();
             var map = readPrefixedMap(SITE_PREFIX);
             var keys = sortedMapKeys(map);
             if (!keys.length) {
@@ -1566,7 +1591,7 @@
 
         // ---- per-site debug overrides (options.html "Site Debug Overrides") -
         function renderDebugList() {
-            advDebugList.innerHTML = '';
+            advDebugList.replaceChildren();
             var map = readPrefixedMap(DEBUG_PREFIX);
             var keys = sortedMapKeys(map);
             if (!keys.length) {
