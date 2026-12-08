@@ -28,7 +28,7 @@ test('Shadow DOM styles use GM_addElement and stylesheet fallback', () => {
 
 test('UI remains visible and retries failed early mounts', () => {
   assert.match(template, /host\.style\.visibility = 'visible'/);
-  assert.match(template, /uiRetryTimer = setInterval/);
+  assert.match(template, /uiRetryTimer = setInterval/);\n  assert.match(template, /if \(styleFailureReported\)/);
   assert.match(template, /Could not mount the floating UI/);
 });
 
