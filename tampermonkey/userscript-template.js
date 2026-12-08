@@ -1172,6 +1172,7 @@
         var rememberCheckbox = root.querySelector('#remember-checkbox');
         var activeCheckbox = root.querySelector('#enable-checkbox');
         var settingsBtn = root.querySelector('#settings');
+        var hideOverlayBtn = root.querySelector('#hide-overlay');
         var exclusionMsg = root.querySelector('.exclusion-message');
         var exclusionDetail = root.querySelector('.exclusion-detail');
 
@@ -1289,6 +1290,7 @@
         monoCheckbox.addEventListener('change', toggleMono);
         rememberCheckbox.addEventListener('change', toggleRemember);
         activeCheckbox.addEventListener('change', toggleActive);
+        hideOverlayBtn.addEventListener('click', function () { setOverlayVisible(false); });
         settingsBtn.addEventListener('click', function () {
             // Open the in-popup Advanced view (the extension's options-page
             // settings that apply to the userscript engine). The website link
@@ -1722,6 +1724,14 @@
         // anchor from opacity:0 — toggling a class on the child popup can
         // never make it visible (the parent would stay at opacity:0).
         var open = false;
+        var overlayVisible = true;
+        function setOverlayVisible(visible) {
+            overlayVisible = Boolean(visible);
+            host.style.display = overlayVisible ? '' : 'none';
+            if (!overlayVisible) setOpen(false);
+            return overlayVisible;
+        }
+        function toggleOverlayVisibility() { return setOverlayVisible(!overlayVisible); }
         function setOpen(v) {
             open = v;
             popupWrap.classList.toggle('vc-tm-open', open);
@@ -1980,6 +1990,8 @@
             setView: setView,
             pulse: pulseButton,
             isOpen: function () { return open; },
+            setOverlayVisible: setOverlayVisible,
+            toggleOverlayVisibility: toggleOverlayVisibility,
             syncIfVisible: function () {
                 if (open && view === 'advanced') syncAdvanced();
             },
@@ -2066,6 +2078,8 @@
         '          <span class="label-text">Active</span>' +
         '        </label>' +
         '        <button id="settings" class="settings" type="button" aria-label="Open advanced options">Settings</button>' +
+        '        <button id="hide-overlay" class="settings" type="button" aria-label="Hide Volume Control overlay" title="Hide overlay (Alt+Shift+H)">' +
+        '          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A10.8 10.8 0 0 1 12 5c5 0 9 5 9 7a9.8 9.8 0 0 1-2.1 3.1M6.2 6.2C3.8 7.8 3 10.2 3 12c0 1.2 1.4 3.2 3.6 4.7A10.6 10.6 0 0 0 12 19c1.1 0 2.2-.2 3.2-.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' +
         '      </div>' +
         '    </div>' +
         '  </div>' +
@@ -2180,6 +2194,7 @@
         '<kbd>Alt</kbd><i>+</i><kbd>Shift</kbd><i>+</i><kbd>U</kbd></span></div>' +
         '      <div class="vc-shortcut"><span>Open volume control</span><span class="vc-adv-keys">' +
         '<kbd>Alt</kbd><i>+</i><kbd>Shift</kbd><i>+</i><kbd>P</kbd></span></div>' +
+        '<div class="vc-shortcut"><span>Show or hide the floating overlay</span><span class="vc-adv-keys"><kbd>Alt</kbd><i>+</i><kbd>Shift</kbd><i>+</i><kbd>H</kbd></span></div>' +
         '      <div class="vc-adv-hint">The userscript\u2019s page-level keybindings. The extension\u2019s global commands work browser-wide; a userscript can only listen on the focused page (and its toggle-mute command has no default key \u2014 U is this script\u2019s choice).</div>' +
         '    </div>' +
         '    <div class="vc-adv-section">' +
@@ -2410,6 +2425,10 @@
             if (!hotkeyTargetOk(e.target)) return;
             e.preventDefault(); e.stopPropagation();
             toggleMute();
+        } else if (key === 'h' || key === 'H') {
+            if (!hotkeyTargetOk(e.target)) return;
+            e.preventDefault(); e.stopPropagation();
+            if (ui && ui.toggleOverlayVisibility) ui.toggleOverlayVisibility();
         } else if (key === 'p' || key === 'P') {
             if (!hotkeyTargetOk(e.target)) return;
             e.preventDefault(); e.stopPropagation();
@@ -2426,7 +2445,8 @@
     // ============================================================= menu
     if (IS_TOP_FRAME && typeof GM_registerMenuCommand === 'function') {
         try {
-            GM_registerMenuCommand('Open Volume Control', function () { uiOpenToggle(true); });
+            GM_registerMenuCommand('Open Volume Control', function () { if (ui && ui.setOverlayVisible) ui.setOverlayVisible(true); uiOpenToggle(true); });
+            GM_registerMenuCommand('Toggle Volume Control overlay visibility', function () { if (ui && ui.toggleOverlayVisibility) ui.toggleOverlayVisibility(); });
             GM_registerMenuCommand('Volume +1 dB', function () { bumpVolume(1); });
             GM_registerMenuCommand('Volume −1 dB', function () { bumpVolume(-1); });
             GM_registerMenuCommand('Reset volume (0 dB)', function () { setVolume(0); });
