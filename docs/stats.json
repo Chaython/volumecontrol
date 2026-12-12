@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-11T01:41:52.677Z",
+  "generatedAt": "2026-12-12T01:40:29.628Z",
   "repository": "Chaython/volumecontrol",
   "firefox": {
     "status": "available",
     "addonName": {
       "en-CA": "Volume Control [Boost volume]"
     },
-    "averageDailyUsers": 82175,
-    "weeklyDownloads": 3105,
+    "averageDailyUsers": 82763,
+    "weeklyDownloads": 3122,
     "rating": 3.8349,
     "url": "https://addons.mozilla.org/en-US/firefox/addon/volume-control-boost-volume/"
   },
@@ -32,11 +32,6 @@
     "traffic": {
       "status": "available",
       "views": [
-        {
-          "timestamp": "2026-11-25T00:00:00Z",
-          "count": 5,
-          "uniques": 4
-        },
         {
           "timestamp": "2026-11-26T00:00:00Z",
           "count": 7,
@@ -101,16 +96,16 @@
           "timestamp": "2026-12-08T00:00:00Z",
           "count": 4,
           "uniques": 4
+        },
+        {
+          "timestamp": "2026-12-09T00:00:00Z",
+          "count": 10,
+          "uniques": 9
         }
       ],
-      "totalViews": 106,
-      "uniqueVisitors": 64,
+      "totalViews": 111,
+      "uniqueVisitors": 69,
       "clones": [
-        {
-          "timestamp": "2026-11-25T00:00:00Z",
-          "count": 15,
-          "uniques": 12
-        },
         {
           "timestamp": "2026-11-26T00:00:00Z",
           "count": 17,
@@ -175,20 +170,20 @@
           "timestamp": "2026-12-08T00:00:00Z",
           "count": 144,
           "uniques": 58
+        },
+        {
+          "timestamp": "2026-12-09T00:00:00Z",
+          "count": 183,
+          "uniques": 84
         }
       ],
-      "totalClones": 353,
-      "uniqueCloners": 172,
+      "totalClones": 521,
+      "uniqueCloners": 238,
       "referrers": [
         {
           "referrer": "Google",
-          "count": 25,
-          "uniques": 20
-        },
-        {
-          "referrer": "prod.outgoing.prod.webservices.mozgcp.net",
-          "count": 4,
-          "uniques": 4
+          "count": 24,
+          "uniques": 19
         },
         {
           "referrer": "chatgpt.com",
@@ -196,12 +191,17 @@
           "uniques": 2
         },
         {
-          "referrer": "addons.mozilla.org",
-          "count": 1,
-          "uniques": 1
+          "referrer": "github.com",
+          "count": 2,
+          "uniques": 2
         },
         {
-          "referrer": "github.com",
+          "referrer": "prod.outgoing.prod.webservices.mozgcp.net",
+          "count": 2,
+          "uniques": 2
+        },
+        {
+          "referrer": "addons.mozilla.org",
           "count": 1,
           "uniques": 1
         }
