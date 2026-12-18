@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-17T15:13:22.753Z",
+  "generatedAt": "2026-12-18T15:08:12.053Z",
   "repository": "Chaython/volumecontrol",
   "firefox": {
     "status": "available",
     "addonName": {
       "en-CA": "Volume Control [Boost volume]"
     },
-    "averageDailyUsers": 83034,
-    "weeklyDownloads": 3266,
+    "averageDailyUsers": 83421,
+    "weeklyDownloads": 3253,
     "rating": 3.8349,
     "url": "https://addons.mozilla.org/en-US/firefox/addon/volume-control-boost-volume/"
   },
@@ -32,11 +32,6 @@
     "traffic": {
       "status": "available",
       "views": [
-        {
-          "timestamp": "2026-12-03T00:00:00Z",
-          "count": 6,
-          "uniques": 6
-        },
         {
           "timestamp": "2026-12-04T00:00:00Z",
           "count": 4,
@@ -101,16 +96,16 @@
           "timestamp": "2026-12-16T00:00:00Z",
           "count": 20,
           "uniques": 10
+        },
+        {
+          "timestamp": "2026-12-17T00:00:00Z",
+          "count": 5,
+          "uniques": 5
         }
       ],
-      "totalViews": 120,
-      "uniqueVisitors": 78,
+      "totalViews": 119,
+      "uniqueVisitors": 76,
       "clones": [
-        {
-          "timestamp": "2026-12-03T00:00:00Z",
-          "count": 8,
-          "uniques": 6
-        },
         {
           "timestamp": "2026-12-04T00:00:00Z",
           "count": 7,
@@ -175,10 +170,15 @@
           "timestamp": "2026-12-16T00:00:00Z",
           "count": 22,
           "uniques": 12
+        },
+        {
+          "timestamp": "2026-12-17T00:00:00Z",
+          "count": 7,
+          "uniques": 6
         }
       ],
-      "totalClones": 480,
-      "uniqueCloners": 223,
+      "totalClones": 479,
+      "uniqueCloners": 224,
       "referrers": [
         {
           "referrer": "Google",
@@ -187,8 +187,8 @@
         },
         {
           "referrer": "github.com",
-          "count": 5,
-          "uniques": 4
+          "count": 4,
+          "uniques": 3
         },
         {
           "referrer": "chatgpt.com",
