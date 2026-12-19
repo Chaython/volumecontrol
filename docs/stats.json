@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-18T15:08:12.053Z",
+  "generatedAt": "2026-12-19T14:23:15.598Z",
   "repository": "Chaython/volumecontrol",
   "firefox": {
     "status": "available",
@@ -32,11 +32,6 @@
     "traffic": {
       "status": "available",
       "views": [
-        {
-          "timestamp": "2026-12-04T00:00:00Z",
-          "count": 4,
-          "uniques": 4
-        },
         {
           "timestamp": "2026-12-05T00:00:00Z",
           "count": 15,
@@ -101,16 +96,16 @@
           "timestamp": "2026-12-17T00:00:00Z",
           "count": 5,
           "uniques": 5
+        },
+        {
+          "timestamp": "2026-12-18T00:00:00Z",
+          "count": 8,
+          "uniques": 6
         }
       ],
-      "totalViews": 119,
-      "uniqueVisitors": 76,
+      "totalViews": 123,
+      "uniqueVisitors": 78,
       "clones": [
-        {
-          "timestamp": "2026-12-04T00:00:00Z",
-          "count": 7,
-          "uniques": 5
-        },
         {
           "timestamp": "2026-12-05T00:00:00Z",
           "count": 5,
@@ -175,15 +170,20 @@
           "timestamp": "2026-12-17T00:00:00Z",
           "count": 7,
           "uniques": 6
+        },
+        {
+          "timestamp": "2026-12-18T00:00:00Z",
+          "count": 11,
+          "uniques": 8
         }
       ],
-      "totalClones": 479,
-      "uniqueCloners": 224,
+      "totalClones": 483,
+      "uniqueCloners": 226,
       "referrers": [
         {
           "referrer": "Google",
-          "count": 21,
-          "uniques": 16
+          "count": 20,
+          "uniques": 15
         },
         {
           "referrer": "github.com",
@@ -196,12 +196,17 @@
           "uniques": 2
         },
         {
-          "referrer": "addons.mozilla.org",
-          "count": 1,
+          "referrer": "search.brave.com",
+          "count": 3,
           "uniques": 1
         },
         {
           "referrer": "prod.outgoing.prod.webservices.mozgcp.net",
+          "count": 2,
+          "uniques": 2
+        },
+        {
+          "referrer": "addons.mozilla.org",
           "count": 1,
           "uniques": 1
         }
