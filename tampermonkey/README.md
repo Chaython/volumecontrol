@@ -79,12 +79,15 @@ Userscripts cannot add toolbar icons, so the GUI is a floating one:
 - **Site access** (the options page's whitelist/blacklist): Blacklist mode
   skips listed sites entirely (native volume only); Whitelist mode runs only
   on listed sites. Entries match subdomains and are compared through the
-  extension's canonical host (`www.`/trailing-dot stripped, on both the entry
-  and the page), the add-field normalizes input (scheme/credentials/port/
-  `www.` stripped, path kept — single-label hosts like `localhost` are
+  extension's canonical host (`www.`/trailing-dot stripped, except for hosts
+  such as `www.tv`, on both the entry and the page), the add-field normalizes
+  input (scheme/credentials stripped, explicit ports preserved, `www.` stripped
+  where applicable, path kept — single-label hosts like `localhost` are
   accepted), an **optional path scopes the entry** (`twitch.tv/*/clip/*`
-  blocks clip pages only, never the whole site — extension issue #69; a
-  plain path covers itself and descendants; a saved `?query` matches exactly
+  blocks clip pages only, never the whole site — extension issue #69; `*` can
+  span nested path segments and a trailing `/*` also matches the base path;
+  a curated set of common public suffixes such as `co.uk` and `github.io` is
+  rejected; a saved `?query` matches exactly
   or via `*` wildcards), the popup's **Active** toggle edits the same list
   for the current site (removing *every* entry that keeps the page inactive,
   path-scoped ones included), and the exclusion message names the exact

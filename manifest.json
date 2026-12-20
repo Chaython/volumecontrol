@@ -9,11 +9,12 @@
     "96": "ico.svg"
   },
   "permissions": [
-    "storage",
-    "activeTab"
+    "storage"
   ],
   "host_permissions": [
-    "<all_urls>"
+    "http://*/*",
+    "https://*/*",
+    "file:///*"
   ],
   "action": {
     "default_icon": "ico.svg",

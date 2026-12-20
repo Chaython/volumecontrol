@@ -59,7 +59,6 @@
     var BRIDGE_SOURCE = 'volume-control-extension';
     var BRIDGE_TARGET = 'volume-control-page-audio';
     var HEARTBEAT_MS = 3000;          // cs.js PAGE_BRIDGE_HEARTBEAT_MS
-    var HOOK_KEY = '__volumeControlPageAudioHook';
 
     // cs.js BOOST_LIMIT_NOTES (verbatim) — the popup's boost-limit verdict
     // layer. 'fallback' is shared.js BOOST_LIMIT_NOTE, used for unknown
@@ -184,6 +183,13 @@
 
     // ---- site access lists (options.html "Blocked Sites"/"Allowed Sites") --
     var LISTS_KEY = 'vc-lists';
+    var MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
+        'app', 'biz', 'co', 'com', 'dev', 'edu', 'gov', 'info', 'int', 'io',
+        'mil', 'name', 'net', 'org', 'tv', 'uk', 'xyz',
+        'ac.uk', 'co.in', 'co.jp', 'co.kr', 'co.nz', 'co.uk', 'com.au', 'com.br',
+        'com.cn', 'com.hk', 'com.mx', 'com.sg', 'com.tr', 'com.tw', 'edu.au',
+        'gov.au', 'gov.uk', 'net.au', 'net.uk', 'org.au', 'org.uk', 'github.io'
+    ]);
     function loadLists() {
         var raw = store.get(LISTS_KEY, null);
         var merged = { blocklist: [], whitelist: [], whitelistMode: false };
@@ -198,16 +204,35 @@
     function persistLists() { store.set(LISTS_KEY, lists); }
 
     // shared.js canonicalizeHostname(): lowercased, trailing dot and a
-    // leading "www." stripped. Entries AND the current host are compared
+    // leading "www." stripped except when it is the only label before a
+    // public suffix (for example www.tv). Entries AND the current host are compared
     // through it, so "www.youtube.com" and "youtube.com" are one site —
     // the Active toggle and the Add-site input therefore write the same
     // entry for the same site (extension parity).
     function canonicalHost(host) {
         var h = String(host == null ? '' : host).trim().toLowerCase();
         if (!h) return '';
-        return h.replace(/\.$/, '').replace(/^www\./, '');
+        h = h.replace(/\.$/, '');
+        if (h.indexOf('www.') === 0 && h.slice(4).indexOf('.') !== -1) h = h.slice(4);
+        return h;
     }
     var CANON_HOST = canonicalHost(HOST);
+    function hostMatchesSaved(currentHost, currentPort, savedHost, savedPort) {
+        if (savedPort && currentPort !== savedPort) return false;
+        if (savedHost.indexOf('*.') === 0) {
+            var suffix = savedHost.slice(2);
+            if (MULTI_LABEL_PUBLIC_SUFFIXES.has(suffix)) return false;
+            return currentHost !== suffix && currentHost.endsWith('.' + suffix);
+        }
+        if (MULTI_LABEL_PUBLIC_SUFFIXES.has(savedHost)) return false;
+        return currentHost === savedHost || currentHost.endsWith('.' + savedHost);
+    }
+    function isPublicSuffixDomain(value) {
+        var parsed = parseSiteLikeInput(value);
+        if (!parsed || parsed.file) return false;
+        var host = parsed.domain.indexOf('*.') === 0 ? parsed.domain.slice(2) : parsed.domain;
+        return MULTI_LABEL_PUBLIC_SUFFIXES.has(host);
+    }
 
     // shared.js splitBlocklistEntry(): "domain[/path][?query]" → parts, the
     // domain canonicalized. Paths are NOT informational (extension issue
@@ -222,26 +247,36 @@
         var qi = v.indexOf('?');
         if (qi !== -1) { query = v.slice(qi + 1); v = v.slice(0, qi); }
         var si = v.indexOf('/');
-        var domainPart = (si === -1 ? v : v.slice(0, si)).replace(/:\d+$/, '');   // port, if stored raw
-        var domain = canonicalHost(domainPart);
+        var domainPart = si === -1 ? v : v.slice(0, si);
+        var parsedDomain = null;
+        try { parsedDomain = new URL('http://' + domainPart); } catch (e) { parsedDomain = null; }
+        var domain = canonicalHost(parsedDomain ? parsedDomain.hostname : domainPart);
+        var port = parsedDomain ? parsedDomain.port : '';
         var path = si === -1 ? '' : v.slice(si);
         while (path.length > 1 && path.charAt(path.length - 1) === '/') path = path.slice(0, -1);
         if (path === '/') path = '';
         if (!domain) return null;
-        return { domain: domain, path: path, query: query };
+        return { domain: domain, port: port, path: path, query: query };
     }
     function wildcardToRegExp(pattern, seg) {
-        // shared.js: "*" matches any chars except "/" inside a path segment
-        // (and any chars at all in a query).
+        // Query wildcard matching (path wildcards use wildcardPathToRegExp).
         var body = pattern.split('*').map(function (part) {
             return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         }).join(seg);
         return new RegExp('^' + body + '$');
     }
+    function wildcardPathToRegExp(pattern) {
+        var includesBase = pattern.endsWith('/*');
+        var source = includesBase ? pattern.slice(0, -2) : pattern;
+        var body = source.split('*').map(function (part) {
+            return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        }).join('.*');
+        return new RegExp('^' + body + (includesBase ? '(?:/.*)?' : '') + '$');
+    }
     // shared.js isUrlBlockedByEntry() + saved-entry query semantics: a bare
     // domain matches the host and its subdomains; a path scopes the entry
-    // ("*" wildcards per segment; a plain path also covers descendants); a
-    // query, when saved, must match exactly or via wildcards.
+    // ("*" spans path segments; a trailing "/*" also matches its base path);
+    // a query, when saved, must match exactly or via wildcards.
     function entryMatchesUrl(entry, url) {
         var parts = splitEntry(entry);
         if (!parts) return false;
@@ -249,12 +284,17 @@
         try { parsed = new URL(String(url)); } catch (e) { parsed = null; }
         if (!parsed) return false;
         var host = canonicalHost(parsed.hostname);
-        if (parts.domain !== host && !host.endsWith('.' + parts.domain)) return false;
+        if (!hostMatchesSaved(host, parsed.port, parts.domain, parts.port)) return false;
         var path = parsed.pathname || '/';
         if (parts.path) {
             try {
                 if (parts.path.indexOf('*') !== -1) {
-                    if (!wildcardToRegExp(parts.path, '[^/]*').test(path)) return false;
+                    if (!wildcardPathToRegExp(parts.path).test(path)) {
+                        // Current Twitch clip pages use /clip/<id>; this also
+                        // preserves the intent of the legacy channel/clip pattern.
+                        if (!(parts.domain === 'twitch.tv' && parts.path === '/*/clip/*' &&
+                            /^\/clip\/[^/]+$/.test(path))) return false;
+                    }
                 } else if (path !== parts.path && !path.startsWith(parts.path + '/')) {
                     return false;
                 }
@@ -315,6 +355,7 @@
         return {
             file: false,
             domain: canonicalHost(parsed.hostname),
+            port: parsed.port,
             path: path,
             query: parsed.search ? parsed.search.slice(1) : ''
         };
@@ -326,7 +367,8 @@
         var parsed = parseSiteLikeInput(value);
         if (!parsed) return '';
         if (parsed.file) return 'file';
-        return parsed.domain + parsed.path + (includeQuery && parsed.query ? '?' + parsed.query : '');
+        return parsed.domain + (parsed.port ? ':' + parsed.port : '') + parsed.path +
+            (includeQuery && parsed.query ? '?' + parsed.query : '');
     }
     function splitSiteEntry(entry) {
         // shared.js splitSiteSettingsEntry
@@ -361,6 +403,7 @@
                 if (!/^https?:$/.test(parsed.protocol)) return false;
                 current = {
                     domain: canonicalHost(parsed.hostname),
+                    port: parsed.port,
                     path: parsed.pathname || '/',
                     query: parsed.search ? parsed.search.slice(1) : ''
                 };
@@ -371,13 +414,22 @@
             if (!normalizedCurrent || normalizedCurrent === 'file') return false;
             var split = splitSiteEntry(normalizedCurrent);
             if (!split) return false;
-            current = { domain: split.domain, path: split.path || '/', query: split.query || '' };
+            var currentHost = parseSiteLikeInput(split.domain);
+            if (!currentHost || currentHost.file) return false;
+            current = {
+                domain: currentHost.domain,
+                port: currentHost.port,
+                path: split.path || '/',
+                query: split.query || ''
+            };
         }
-        if (!(current.domain === saved.domain || current.domain.endsWith('.' + saved.domain))) return false;
+        var savedHost = parseSiteLikeInput(saved.domain);
+        if (!savedHost || savedHost.file ||
+            !hostMatchesSaved(current.domain, current.port, savedHost.domain, savedHost.port)) return false;
         if (saved.path) {
             try {
                 if (saved.path.indexOf('*') !== -1) {
-                    if (!wildcardToRegExp(saved.path, '[^/]*').test(current.path)) return false;
+                    if (!wildcardPathToRegExp(saved.path).test(current.path)) return false;
                 } else if (current.path !== saved.path && !current.path.startsWith(saved.path + '/')) {
                     return false;
                 }
@@ -397,14 +449,10 @@
         // longer domain labels.
         var saved = splitSiteEntry(savedEntry);
         if (!saved) return [0, 0, 0, 0, 0, 0, 0];
-        var currentDomain = '';
-        try {
-            currentDomain = canonicalHost(new URL(String(url)).hostname);
-        } catch (e) {
-            var normalized = normalizeSiteEntryInput(url);
-            var si = normalized.indexOf('/');
-            currentDomain = si === -1 ? normalized : normalized.slice(0, si);
-        }
+        var current = parseSiteLikeInput(url);
+        var currentDomain = current && !current.file
+            ? current.domain + (current.port ? ':' + current.port : '')
+            : '';
         var wildcardCount = ((saved.path || '').match(/\*/g) || []).length +
             ((saved.query || '').match(/\*/g) || []).length;
         var literalLength = (saved.path || '').replace(/\*/g, '').length +
@@ -434,7 +482,9 @@
         // first, then the best-ranked remembered match.
         if (!entries || !url) return null;
         var normalizedWithQuery = normalizeSiteEntryInput(url, true);
-        if (normalizedWithQuery && entries[normalizedWithQuery]) return normalizedWithQuery;
+        if (normalizedWithQuery &&
+            Object.prototype.hasOwnProperty.call(entries, normalizedWithQuery) &&
+            entries[normalizedWithQuery]) return normalizedWithQuery;
         var normalized = normalizeSiteEntryInput(url);
         if (normalized === 'file' && entries['Local File']) return 'Local File';
         var matches = [];
@@ -464,7 +514,11 @@
         gmKeys().forEach(function (k) {
             if (k.indexOf(prefix) !== 0) return;
             var v = store.get(k, null);
-            if (v && typeof v === 'object') out[k.slice(prefix.length)] = v;
+            if (v && typeof v === 'object') {
+                Object.defineProperty(out, k.slice(prefix.length), {
+                    value: v, configurable: true, enumerable: true, writable: true
+                });
+            }
         });
         return out;
     }
@@ -706,6 +760,8 @@
 
     // ============================================================= bridge
     var PAGE_BRIDGE_TOKEN = makeToken();
+    var engineReady = false;
+    var engineReadyPoll = null;
 
     function currentState() {
         return {
@@ -730,7 +786,8 @@
                 target: BRIDGE_TARGET,
                 token: PAGE_BRIDGE_TOKEN,
                 command: 'setState',
-                version: BRIDGE_VERSION
+                version: BRIDGE_VERSION,
+                handshake: true
             };
             for (var k in s) msg[k] = s[k];
             window.postMessage(msg, '*');
@@ -755,8 +812,15 @@
         if (!data || data.source !== BRIDGE_TARGET || data.target !== BRIDGE_SOURCE) return;
         if (data.token !== PAGE_BRIDGE_TOKEN) return;
 
-        if (data.command === 'requestState') {
+        if (data.command === 'hookReady') {
+            engineReady = true;
+            if (engineReadyPoll !== null) clearInterval(engineReadyPoll);
+            engineReadyPoll = null;
+        } else if (data.command === 'requestState') {
             sendState();
+            startHeartbeat();
+        } else if (data.command === 'pageActivity') {
+            startHeartbeat();
         } else if (data.command === 'locationChanged') {
             // SPA navigation: the URL feeds the access-list verdict, the
             // ranked settings key and the Normalize preference — re-run all
@@ -781,13 +845,6 @@
     });
 
     // ============================================================= engine
-    function hookInstalled() {
-        try {
-            var w = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-            return !!(w[HOOK_KEY] && w[HOOK_KEY].installed);
-        } catch (e) { return false; }
-    }
-
     function injectEngineInline() {
         // Prefer Tampermonkey's CSP-aware page-element API. Unlike appending a
         // script created in the userscript sandbox, GM_addElement is explicitly
@@ -835,30 +892,27 @@
     }
 
     function bootEngine() {
-        if (hookInstalled()) { sendState(); startHeartbeat(); return; }
-        injectEngineInline();
+        if (engineReady) { sendState(); return; }
+        if (injectEngineInline()) sendState();
         var tries = 0;
-        var poll = setInterval(function () {
+        engineReadyPoll = setInterval(function () {
             tries++;
-            if (hookInstalled()) {
-                clearInterval(poll);
-                sendState();
-                startHeartbeat();
+            if (engineReady) {
+                clearInterval(engineReadyPoll);
+                engineReadyPoll = null;
             } else if (tries >= 20) {          // ~2s: CSP blocked the inline tag
-                clearInterval(poll);
+                clearInterval(engineReadyPoll);
+                engineReadyPoll = null;
                 injectEngineSandbox();
-                if (hookInstalled()) { sendState(); startHeartbeat(); }
+                sendState();
             }
         }, 100);
-        // The engine may also already be mid-install from a previous frame
-        // event; always start the heartbeat — it is harmless and the engine
-        // reconnects on the first beat after its own 10s timeout.
-        setTimeout(startHeartbeat, 2500);
     }
 
     var heartbeatTimer = null;
     function startHeartbeat() {
         if (heartbeatTimer) return;
+        sendHeartbeat();
         heartbeatTimer = setInterval(sendHeartbeat, HEARTBEAT_MS);
     }
 
@@ -1400,16 +1454,10 @@
 
         // ---- site access lists (options.html Blocked/Allowed Sites) ---------
         function normalizeAccessInput(raw) {
-            // shared.js input normalizer: strip scheme, credentials, port and
-            // a leading www.; any path/query stays (path-scoped entries,
-            // issue #69); a trailing "/" is meaningless and trimmed.
-            var v = String(raw == null ? '' : raw).trim().toLowerCase();
-            v = v.replace(/^[a-z][a-z0-9+.-]*:\/\//, '');
-            v = v.replace(/^[^/@]+@/, '');
-            v = v.replace(/:\d+(?=\/|$|\?)/, '');
-            v = v.replace(/^www\./, '');
-            v = v.replace(/^\/+/, '');
-            return v.replace(/\/+$/, '');
+            var parsed = parseSiteLikeInput(raw);
+            if (!parsed || parsed.file) return '';
+            return parsed.domain + (parsed.port ? ':' + parsed.port : '') +
+                parsed.path + (parsed.query ? '?' + parsed.query : '');
         }
         var accessStatusTimer = null;
         function showAccessStatus(text) {
@@ -1462,11 +1510,19 @@
         }
         function addAccessEntry() {
             var entry = normalizeAccessInput(advSiteInput.value);
-            var domain = entry.split('/')[0].replace(/\?.*$/, '');
+            var parts = splitEntry(entry);
+            var domain = parts && parts.domain;
+            var validHost = domain && domain.indexOf('*.') === 0 ? domain.slice(2) : domain;
             // parseSiteLikeInput semantics: single-label hosts (localhost,
             // intranet names) are valid — new URL("http://localhost") is.
-            if (!domain || !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(domain)) {
+            if (!validHost ||
+                (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(validHost) &&
+                    !/^\[[0-9a-f:.]+\]$/i.test(validHost))) {
                 showAccessStatus('Enter a domain like example.com');
+                return;
+            }
+            if (isPublicSuffixDomain(entry)) {
+                showAccessStatus(entry + ' is a public suffix and cannot be added as a site entry.');
                 return;
             }
             var target = lists.whitelistMode ? lists.whitelist : lists.blocklist;
@@ -2493,7 +2549,7 @@
     // vc-site:/vc-normalizer:/vc-debug: keys created in other tabs after
     // this page loaded need a listener too.
     watchStorage();
-    setInterval(watchStorage, 5000);
+    if (IS_TOP_FRAME) setInterval(watchStorage, 5000);
 
     if (IS_TOP_FRAME) {
         var uiRetryTimer = null;

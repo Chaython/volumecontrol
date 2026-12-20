@@ -156,15 +156,57 @@ for (const browser of ['chrome', 'firefox']) {
         runInNewContext(readFileSync(join(packageDir, 'shared.js'), 'utf8'), context);
         const shared = context.VolumeControlShared;
         assert.equal(shared.normalizeDomainInput('https://www.example.com/path'), 'example.com');
-        assert.equal(shared.normalizeDomainInput('http://[::1]:8080/path'), '[::1]');
+        assert.equal(shared.normalizeDomainInput('http://[::1]:8080/path'), '[::1]:8080');
         assert.equal(shared.normalizeDomainInput('https://bücher.example/path'), 'xn--bcher-kva.example');
-        assert.equal(shared.normalizeBlocklistEntryInput('http://[::1]:8080/media'), '[::1]/media');
+        assert.equal(shared.normalizeBlocklistEntryInput('http://[::1]:8080/media'), '[::1]:8080/media');
         assert.equal(shared.normalizeBlocklistEntryInput('https://www.example.com/videos/*'), 'example.com/videos/*');
         assert.equal(shared.normalizeBlocklistEntryInput('https://EXAMPLE.com/Case/Path/?x=1#top'), 'example.com/Case/Path');
         assert.equal(shared.isUrlBlockedByEntry('https://example.com/videos/one', 'example.com/videos/*'), true);
         assert.equal(shared.isUrlBlockedByEntry('https://example.com/videos/one', 'example.com/videos'), true);
         assert.equal(shared.isUrlBlockedByEntry('https://example.com/Videos/one', 'example.com/videos'), false);
         assert.equal(shared.isUrlBlockedByEntry('https://example.com/', 'example.com/videos/*'), false);
+        assert.equal(shared.isUrlBlockedByEntry('https://example.com/videos', 'example.com/videos/*'), true);
+        assert.equal(shared.isUrlBlockedByEntry('https://example.com/videos/a/b', 'example.com/videos/*'), true);
+        assert.equal(shared.normalizeBlocklistEntryInput('*.example.com'), '*.example.com');
+        assert.equal(shared.isUrlBlockedByEntry('https://sub.example.com/', '*.example.com'), true);
+        assert.equal(shared.isUrlBlockedByEntry('https://example.com/', '*.example.com'), false);
+        assert.equal(shared.isUrlRememberedByEntry('https://sub.example.com/', '*.example.com'), true);
+        assert.equal(shared.isUrlRememberedByEntry('https://example.com/', '*.example.com'), false);
+        assert.equal(shared.isUrlRememberedByEntry('https://example.com/videos', 'example.com/videos/*'), true);
+        assert.equal(shared.isUrlRememberedByEntry('https://example.com/videos/a/b', 'example.com/videos/*'), true);
+        assert.equal(shared.isUrlBlockedByEntry('https://www.tv/', 'www.tv'), true);
+        assert.equal(shared.isUrlBlockedByEntry('https://example.tv/', 'www.tv'), false);
+        assert.equal(shared.isUrlBlockedByEntry('https://www.io/', 'www.io'), true);
+        assert.equal(shared.isUrlBlockedByEntry('https://example.io/', 'www.io'), false);
+        assert.equal(shared.isUrlBlockedByEntry('https://owner.github.io/', 'github.io'), false);
+        assert.equal(shared.isUrlBlockedByEntry('https://example.co.uk/', 'co.uk'), false);
+        assert.equal(shared.isPublicSuffixDomain('github.io'), true);
+        assert.equal(shared.isPublicSuffixDomain('co.uk/path'), true);
+        assert.equal(shared.isPublicSuffixDomain('owner.github.io'), false);
+        assert.equal(shared.isUrlBlockedByEntry('https://localhost:3000/', 'localhost:3000'), true);
+        assert.equal(shared.isUrlBlockedByEntry('https://localhost:3001/', 'localhost:3000'), false);
+        assert.equal(shared.getSiteSettingsKey(
+            { 'localhost:3000': { volume: 1 } },
+            'http://localhost:3001/'
+        ), null);
+        assert.equal(shared.getSiteSettingsKey(
+            { 'localhost:3000': { volume: 1 } },
+            'http://localhost:3000/'
+        ), 'localhost:3000');
+        assert.equal(shared.getSiteSettingsKey({}, 'http://constructor/'), null);
+        assert.equal(shared.isUrlBlockedByEntry(
+            'https://www.twitch.tv/clip/SomeClipId',
+            'www.twitch.tv/*/clip/*'
+        ), true);
+        for (const protocol of ['brave', 'opera', 'vivaldi', 'arc']) {
+            assert.equal(shared.isRestrictedUrl(`${protocol}://settings/`), true);
+            assert.equal(shared.extractRootDomain(`${protocol}://settings/`, { nullForInvalid: true }), null);
+        }
+        for (const url of ['ftp://example.com/', 'blob:https://example.com/id', 'data:text/plain,hi', 'not a URL']) {
+            assert.equal(shared.isRestrictedUrl(url), true);
+            assert.equal(shared.extractRootDomain(url, { nullForInvalid: true }), null);
+        }
+        assert.equal(shared.isRestrictedUrl('file:///C:/Music/song.mp3'), false);
 
         assert.equal(
             shared.normalizeSiteSettingsEntryInput('https://www.Example.com/Videos/?view=grid#top'),
@@ -234,6 +276,32 @@ test('background serializes hotkeys and remembered-setting mutations', () => {
     assert.match(source, /message\.command === "getTopTabUrl"/);
 });
 
+test('remembered profile lookup and writes treat prototype-like host keys as own data', () => {
+    const sharedContext = { URL };
+    runInNewContext(readFileSync(join(root, 'shared.js'), 'utf8'), sharedContext);
+    assert.equal(sharedContext.VolumeControlShared.getSiteSettingsKey({}, 'http://constructor/'), null);
+
+    const record = {};
+    const helper = readFileSync(join(root, 'background.js'), 'utf8')
+        .match(/function setOwnRecordValue\(record, key, value\) \{[\s\S]*?\n\}/)?.[0];
+    assert.ok(helper, 'background must expose a safe own-property record writer');
+    runInNewContext(`${helper}; setOwnRecordValue(record, '__proto__', { volume: 5 });`, { record });
+    assert.equal(Object.prototype.hasOwnProperty.call(record, '__proto__'), true);
+    assert.equal(record.__proto__.volume, 5);
+    assert.equal(Object.getPrototypeOf(record), Object.prototype);
+});
+
+test('topUrlChanged accepts only the top frame and same-origin page URL updates', () => {
+    const source = readFileSync(join(root, 'background.js'), 'utf8');
+    const start = source.indexOf('if (message.command === "topUrlChanged")');
+    const end = source.indexOf('if (message.command !== "showNativeVolumeFeedback")', start);
+    assert.ok(start >= 0 && end > start);
+    const handler = source.slice(start, end);
+    assert.match(handler, /sender\.frameId !== 0/);
+    assert.match(handler, /requested\.origin === current\.origin/);
+    assert.match(handler, /let url = tabUrl/);
+});
+
 test('content scripts resolve iframe profiles from the top tab URL and refresh on SPA navigation', () => {
     const source = readFileSync(join(root, 'cs.js'), 'utf8');
     assert.match(source, /async function resolveControlUrl\(\)/);
@@ -253,6 +321,83 @@ test('content scripts resolve iframe profiles from the top tab URL and refresh o
     assert.match(source, /reportFrameBoostLimit\(true\)/);
     assert.match(source, /getSiteSettingsKey\(data\.siteSettings \|\| \{\}, controlUrl\)/);
     assert.match(source, /isUrlBlockedByEntries\(controlUrl, data\.fqdns \|\| \[\]\)/);
+});
+
+test('bridge observability and maintenance work are limited to active documents', () => {
+    const hook = readFileSync(join(root, 'page-audio-hook.js'), 'utf8');
+    const content = readFileSync(join(root, 'cs.js'), 'utf8');
+    assert.doesNotMatch(hook, /__volumeControlPageAudioHook|volumeControlNavigationPatched/);
+    assert.match(hook, /data\.handshake === true[\s\S]*?postToContentScript\("hookReady"\)/);
+    assert.match(hook, /!state\.extensionActive \|\| !state\.enabled \|\| !hasAudioActivity\(\)/);
+    assert.match(hook, /pageActivityAnnounced \|\| !state\.extensionActive \|\| !state\.enabled/);
+    assert.doesNotMatch(content, /ensurePageBridgeResync/);
+    assert.match(content, /data\.command === "pageActivity"[\s\S]*?ensurePageBridgeHeartbeat\(\)/);
+});
+
+test('browser API wrapper uses Promise APIs for Firefox and callbacks for Chromium', async () => {
+    const source = readFileSync(join(root, 'shared.js'), 'utf8');
+    const firefox = { browser: { runtime: { lastError: null } }, URL };
+    runInNewContext(source, firefox);
+    let firefoxArgCount = 0;
+    const promiseResult = await firefox.VolumeControlShared.callApi(function () {
+        firefoxArgCount = arguments.length;
+        return Promise.resolve('promise');
+    }, ['value']);
+    assert.equal(promiseResult, 'promise');
+    assert.equal(firefoxArgCount, 1);
+
+    const chromium = { chrome: { runtime: { lastError: null } }, URL };
+    runInNewContext(source, chromium);
+    let chromiumArgCount = 0;
+    const callbackResult = await chromium.VolumeControlShared.callApi(function (value, callback) {
+        chromiumArgCount = arguments.length;
+        callback(value);
+    }, ['callback']);
+    assert.equal(callbackResult, 'callback');
+    assert.equal(chromiumArgCount, 2);
+});
+
+test('manifest grants only the declared web origins and required extension APIs', () => {
+    const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
+    assert.deepEqual(manifest.permissions, ['storage']);
+    assert.equal(manifest.host_permissions.includes('<all_urls>'), false);
+    assert.equal(manifest.permissions.includes('activeTab'), false);
+    assert.deepEqual(manifest.host_permissions, ['http://*/*', 'https://*/*', 'file:///*']);
+    for (const script of manifest.content_scripts) {
+        assert.deepEqual(script.matches, manifest.host_permissions);
+    }
+});
+
+test('release workflow pins actions, limits write scopes, and gates mutating jobs', () => {
+    const workflow = readFileSync(join(root, '.github/workflows/publish.yml'), 'utf8');
+    const actionRefs = workflow.match(/uses:\s+[^@\s]+@([^\s#]+)/g) || [];
+    assert.ok(actionRefs.length > 0);
+    assert.ok(actionRefs.every(ref => /@[0-9a-f]{40}/i.test(ref)), 'all actions must use full commit SHAs');
+    assert.match(workflow, /permissions:\s*\n\s+actions: read\s*\n\s+contents: read/);
+    const jobBlock = (name) => {
+        const match = new RegExp(`^  ${name}:`, 'm').exec(workflow);
+        assert.ok(match, `missing ${name} job`);
+        const start = match.index;
+        const remaining = workflow.slice(start + 1);
+        const relativeEnd = remaining.search(/\n(?=  [A-Za-z0-9_-]+:[ \t]*$)/m);
+        return workflow.slice(start, relativeEnd === -1 ? workflow.length : start + 1 + relativeEnd);
+    };
+    for (const [job, environment] of [
+        ['tag', 'release-publishing'],
+        ['github_release', 'release-publishing'],
+        ['userscript_sync', 'release-publishing'],
+        ['firefox_release', 'browser-store-publishing'],
+        ['edge_release', 'browser-store-publishing']
+    ]) {
+        const block = jobBlock(job);
+        assert.match(block, new RegExp(`environment:\\s*\\n\\s+name: ${environment}`), `${job} environment`);
+        assert.equal((block.match(/^\s{4}environment:/gm) || []).length, 1, `${job} has one environment`);
+    }
+    assert.match(jobBlock('tag'), /permissions:\s*\n\s+contents: write/);
+    assert.match(jobBlock('github_release'), /permissions:\s*\n\s+contents: write/);
+    assert.match(jobBlock('userscript_sync'), /permissions:\s*\n\s+contents: write/);
+    assert.match(workflow, /DEFAULT_BRANCH:\s+\$\{\{ github\.event\.repository\.default_branch \}\}/);
+    assert.doesNotMatch(workflow, /^\s*run:.*\$\{\{\s*github\.event\.repository\.default_branch\s*\}\}/m);
 });
 
 
@@ -1237,6 +1382,7 @@ test('WebRTC stream already attached before hooks receives lifecycle listeners o
     const register = runInNewContext('(function () {\n' +
         source.slice(begin, end) +
         '\nreturn registerMediaElement;\n})()', {
+        state: { extensionActive: false, enabled: true },
         isMediaElement: () => true,
         mediaElements: new Set(),
         updatePageMediaRestriction: () => {}, log: () => {},
@@ -1263,7 +1409,7 @@ test('WebRTC stream already attached before hooks receives lifecycle listeners o
 
 test('MAIN hook preflights early WebAudio but restores page APIs on exclusion', () => {
     const source = readFileSync(join(root, 'page-audio-hook.js'), 'utf8');
-    assert.match(source, /patchAudioNodeRouting\(\);\s*\n\s*try \{/);
+    assert.match(source, /patchAudioNodeRouting\(\);\s*\n\s*window\.addEventListener\("message", handleBridgeMessage\)/);
     assert.match(source, /function restorePatchedPageApis\(\)/);
     assert.match(source, /if \(!state\.enabled\) restorePatchedPageApis\(\)/);
     assert.match(source, /bridgeToken = null/);
@@ -1514,7 +1660,7 @@ test('whitelist authorization is independent from remembered site settings', () 
 test('unsaved tab controls survive SPA and playlist URL changes without storage persistence', () => {
     const source = readFileSync(join(root, 'cs.js'), 'utf8');
     const start = source.indexOf('        if (siteSettingsKey) {');
-    const end = source.indexOf('        ensurePageBridgeResync();', start);
+    const end = source.indexOf('        // With Remember off, preserve unsaved volume', start);
     assert.ok(start >= 0 && end > start);
     const profileLogic = source.slice(start, end);
     assert.match(profileLogic, /data\.siteSettings\[siteSettingsKey\]/);
@@ -1622,7 +1768,8 @@ test('AudioContext suspend and resume operations are serialized', () => {
 test('page wrapper ownership survives exclusion and re-enable', () => {
     const source = readFileSync(join(root, 'page-audio-hook.js'), 'utf8');
     assert.match(source, /if \(ownsConnect && ownsDisconnect\) deletePatchMarker/);
-    assert.match(source, /if \(ownsPushState && ownsReplaceState\) deletePatchMarker/);
+    assert.match(source, /if \(ownsPushState && nativeHistoryPushState\) window\.history\.pushState = nativeHistoryPushState/);
+    assert.doesNotMatch(source, /volumeControlNavigationPatched/);
     assert.match(source, /window\.Audio !== nativeAudioConstructor/);
 });
 

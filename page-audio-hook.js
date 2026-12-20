@@ -1,5 +1,4 @@
 (() => {
-    const HOOK_KEY = "__volumeControlPageAudioHook";
     const BRIDGE_SOURCE = "volume-control-extension";
     const BRIDGE_TARGET = "volume-control-page-audio";
     const MEDIA_MANAGED_ATTR = "vcPageAudioManaged";
@@ -8,8 +7,6 @@
     const BRIDGE_VERSION = 3;
     const HEARTBEAT_TIMEOUT_MS = 10000;
     const supportsWeakRef = typeof WeakRef !== "undefined";
-
-    if (window[HOOK_KEY] && window[HOOK_KEY].installed) return;
 
     const state = {
         enabled: true,
@@ -34,6 +31,8 @@
 
     let lastHeartbeat = Date.now();
     let bridgeToken = null;
+    let pageActivityAnnounced = false;
+    let hookReadyAnnounced = false;
     let hooksInstalled = false;
     let mediaObserver = null;
     let maintenanceTimerIds = [];
@@ -240,12 +239,19 @@
             routed
         };
         destinationConnections.add(entry);
+        if (state.extensionActive && state.enabled) {
+            notifyPageActivity();
+            startMaintenanceTimers();
+        }
         return entry;
     }
 
     function removeDestinationConnection(source, destination, outputIndex, inputIndex) {
         const entry = findDestinationConnection(source, destination, outputIndex, inputIndex);
-        if (entry) destinationConnections.delete(entry);
+        if (entry) {
+            destinationConnections.delete(entry);
+            if (!hasAudioActivity()) stopPeriodicMaintenanceTimers();
+        }
         return entry;
     }
 
@@ -2178,6 +2184,10 @@
         }
 
         mediaElements.add(element);
+        if (state.extensionActive && state.enabled) {
+            notifyPageActivity();
+            startMaintenanceTimers();
+        }
         updatePageMediaRestriction();
         const entry = getMediaState(element);
         // A stream can be attached before page hooks are installed or
@@ -2674,14 +2684,25 @@
                 command,
                 ...extra
             }, "*");
+            return true;
         } catch (e) {
             log(`postToContentScript (${command}) failed: ${e && e.message}`);
+            return false;
         }
+    }
+
+    function notifyPageActivity() {
+        if (pageActivityAnnounced || !state.extensionActive || !state.enabled) return;
+        if (postToContentScript("pageActivity")) pageActivityAnnounced = true;
+    }
+
+    function hasAudioActivity() {
+        return mediaElements.size > 0 || destinationConnections.size > 0 || graphs.size > 0;
     }
 
     function patchSpaNavigation() {
         const history = window.history;
-        if (!history || history.__volumeControlNavigationPatched) return;
+        if (!history) return;
 
         const notify = () => {
             Promise.resolve().then(() => {
@@ -2705,13 +2726,6 @@
         window.addEventListener("popstate", notify, { passive: true });
         window.addEventListener("hashchange", notify, { passive: true });
 
-        try {
-            Object.defineProperty(history, "__volumeControlNavigationPatched", {
-                value: true,
-                configurable: true,
-                enumerable: false
-            });
-        } catch (e) {}
     }
 
     function deletePatchMarker(target, key) {
@@ -2785,7 +2799,6 @@
             const ownsReplaceState = Boolean(window.history.replaceState && window.history.replaceState.name === "patchedHistoryMethod");
             if (ownsPushState && nativeHistoryPushState) window.history.pushState = nativeHistoryPushState;
             if (ownsReplaceState && nativeHistoryReplaceState) window.history.replaceState = nativeHistoryReplaceState;
-            if (ownsPushState && ownsReplaceState) deletePatchMarker(window.history, "__volumeControlNavigationPatched");
         }
         if (spaNavigationNotify) {
             window.removeEventListener("popstate", spaNavigationNotify);
@@ -2861,6 +2874,11 @@
             (data.normalizerEnabled !== undefined && typeof data.normalizerEnabled !== "boolean")) {
             log("Ignoring malformed bridge control state");
             return;
+        }
+
+        if (data.handshake === true && !hookReadyAnnounced) {
+            hookReadyAnnounced = true;
+            postToContentScript("hookReady");
         }
 
         lastHeartbeat = Date.now();
@@ -2939,6 +2957,7 @@
         state.forceCorsCapture = false;
         state.debugRouteMode = "auto";
         state.extensionActive = false;
+        pageActivityAnnounced = false;
         stopMaintenanceTimers();
 
         unrouteDestinationConnections();
@@ -3000,6 +3019,7 @@
             }
         }
         setTimeout(suspendMediaContextIfIdle, 0);
+        if (!hasAudioActivity()) stopPeriodicMaintenanceTimers();
     }
 
 
@@ -3276,7 +3296,12 @@
         // Called on every state sync; update the meter separately even when
         // the lower-frequency maintenance timers are already installed.
         syncNormalizerMeterTimer();
-        if (!state.extensionActive || !state.enabled || maintenanceTimerIds.length) return;
+        if (!state.extensionActive || !state.enabled || !hasAudioActivity()) {
+            stopPeriodicMaintenanceTimers();
+            return;
+        }
+        notifyPageActivity();
+        if (maintenanceTimerIds.length) return;
 
         let howlerPollCount = 0;
         howlerPollId = setInterval(() => {
@@ -3303,7 +3328,7 @@
         ];
     }
 
-    function stopMaintenanceTimers() {
+    function stopPeriodicMaintenanceTimers() {
         if (normalizerMeterTimerId !== null) clearInterval(normalizerMeterTimerId);
         normalizerMeterTimerId = null;
         for (const id of maintenanceTimerIds) clearInterval(id);
@@ -3312,6 +3337,11 @@
             clearInterval(howlerPollId);
             howlerPollId = null;
         }
+        pageActivityAnnounced = false;
+    }
+
+    function stopMaintenanceTimers() {
+        stopPeriodicMaintenanceTimers();
         if (mediaObserver) {
             mediaObserver.disconnect();
             mediaObserver = null;
@@ -3356,17 +3386,6 @@
     // setState enables this document. Excluded pages restore the native methods
     // as soon as their disabled state arrives.
     patchAudioNodeRouting();
-
-    try {
-        Object.defineProperty(window, HOOK_KEY, {
-            value: { installed: true },
-            configurable: false,
-            enumerable: false,
-            writable: false
-        });
-    } catch (e) {
-        window[HOOK_KEY] = { installed: true };
-    }
 
     window.addEventListener("message", handleBridgeMessage);
 })();

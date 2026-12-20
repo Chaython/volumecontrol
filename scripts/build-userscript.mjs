@@ -83,7 +83,7 @@ const engineSource = enginePath ? readFileSync(enginePath, "utf8") : null;
 // Tampermonkey updates the userscript when ONLY the userscript template
 // changes (the extension's own version stays untouched). Bump this whenever
 // the template is edited without a matching manifest bump.
-const USERSCRIPT_REVISION = 12;
+const USERSCRIPT_REVISION = 14;
 
 let version = "7.1.0";
 let manifestVersion = null;
@@ -114,8 +114,8 @@ if (engineSource === null) {
     process.exit(1);
 }
 
-if (!engineSource.includes("__volumeControlPageAudioHook") || !engineSource.includes("BRIDGE_VERSION")) {
-    console.error("[userscript] engine source failed sanity check (hook key / bridge missing)");
+if (!engineSource.includes("function handleBridgeMessage(event)") || !engineSource.includes("BRIDGE_VERSION")) {
+    console.error("[userscript] engine source failed sanity check (bridge handler / version missing)");
     process.exit(1);
 }
 

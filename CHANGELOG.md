@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — Matching, privacy, and release hardening
+
+- Made path wildcards recursive in both the extension and userscript; a trailing `/*` also matches its base path.
+- Reject common public suffix roots in access lists and avoid treating prototype-named hosts as inherited object properties.
+- Removed the persistent page-world hook marker, dropped periodic page-state resyncs, and start maintenance/heartbeat timers only after audio or WebAudio activity.
+- Restrict host permissions to HTTP(S) and local files, validate top-frame SPA URL updates, and choose Promise- versus callback-style browser APIs by browser namespace.
+- Pin workflow actions to commit SHAs, scope write permissions to release jobs, and add release environments that can be configured with reviewer/branch protections.
+- Make this file the canonical release history; the README links here instead of duplicating old patch notes.
+
 ## V7.1 — Opt-in true-peak AudioWorklet limiter (October 2026)
 
 - Exposed the experimental true-peak limiter as an explicit opt-in setting; it remains disabled by default and applies only to the isolated compatibility audio route.

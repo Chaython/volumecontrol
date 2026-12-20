@@ -4,6 +4,7 @@ const {
     normalizeDomainInput,
     normalizeSiteSettingsEntryInput,
     normalizeBlocklistEntryInput,
+    isPublicSuffixDomain,
     formatDb,
     DEFAULT_NORMALIZER_CONFIG,
     normalizeNormalizerConfig,
@@ -378,7 +379,12 @@ async function renderDebugList() {
             for (const [key, value] of Object.entries(data.siteSettings || {})) {
                 if (!Object.prototype.hasOwnProperty.call(settings, key) &&
                     value && value.debug && typeof value.debug === 'object') {
-                    settings[key] = normalizeSiteDebugOverrides(value.debug);
+                    Object.defineProperty(settings, key, {
+                        value: normalizeSiteDebugOverrides(value.debug),
+                        configurable: true,
+                        enumerable: true,
+                        writable: true
+                    });
                 }
             }
         }
@@ -794,6 +800,10 @@ async function initOptions() {
                 ? normalizeSiteSettingsEntryInput(newFqdnInput.value, { includeQuery: true })
                 : normalizeBlocklistEntryInput(newFqdnInput.value);
             if (!v) return;
+            if (isPublicSuffixDomain(v)) {
+                showStatus(`"${v}" is a public suffix and cannot be added as a site entry.`);
+                return;
+            }
             if (data.whitelistMode) {
                 const result = await mutateAccessLists({ type: "addWhitelist", entry: v });
                 if (!result || !result.ok) {

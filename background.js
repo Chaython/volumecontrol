@@ -36,6 +36,15 @@ let siteSettingsMutationChain = Promise.resolve();
 let accessListMutationChain = Promise.resolve();
 let normalizerSettingsMutationChain = Promise.resolve();
 
+function setOwnRecordValue(record, key, value) {
+    Object.defineProperty(record, key, {
+        value,
+        configurable: true,
+        enumerable: true,
+        writable: true
+    });
+}
+
 function mutateSiteSettings(mutation = {}) {
     const run = async () => {
         const data = await storageGet({ siteSettings: {} });
@@ -59,31 +68,33 @@ function mutateSiteSettings(mutation = {}) {
             key = normalizedKey;
             if (!key) return { ok: false, reason: "invalid-key" };
             if (Object.prototype.hasOwnProperty.call(siteSettings, key)) return { ok: false, reason: "exists", key };
-            siteSettings[key] = {
+            setOwnRecordValue(siteSettings, key, {
                 volume: 0,
                 mono: false,
                 muted: false,
                 ...(mutation.value && typeof mutation.value === "object" ? mutation.value : {})
-            };
+            });
         } else if (type === "ensureForUrl") {
             const existing = getSiteSettingsKey(siteSettings, String(mutation.url || ""));
             if (existing) return { ok: true, key: existing, created: false };
-            siteSettings[key] = {
+            setOwnRecordValue(siteSettings, key, {
                 volume: 0,
                 mono: false,
                 muted: false,
                 ...(mutation.value && typeof mutation.value === "object" ? mutation.value : {})
-            };
+            });
             await storageSet({ siteSettings });
             return { ok: true, key, created: true };
         } else if (type === "merge" || type === "mergeForUrl") {
-            const current = siteSettings[key] || { volume: 0, mono: false, muted: false };
+            const current = Object.prototype.hasOwnProperty.call(siteSettings, key)
+                ? siteSettings[key]
+                : { volume: 0, mono: false, muted: false };
             const patch = mutation.patch && typeof mutation.patch === "object" ? mutation.patch : {};
             const next = { ...current, ...patch };
             // Per-site debug overrides live in siteDebugSettings and must never
             // be coupled to Remembered Audio again.
             delete next.debug;
-            siteSettings[key] = next;
+            setOwnRecordValue(siteSettings, key, next);
         } else if (type === "remove" || type === "removeForUrl") {
             delete siteSettings[key];
         } else if (type === "rename") {
@@ -94,7 +105,7 @@ function mutateSiteSettings(mutation = {}) {
                 return { ok: false, reason: "exists", key: newKey };
             }
             if (newKey !== key) {
-                siteSettings[newKey] = siteSettings[key];
+                setOwnRecordValue(siteSettings, newKey, siteSettings[key]);
                 delete siteSettings[key];
             }
             await storageSet({ siteSettings });
@@ -181,11 +192,13 @@ function mutateSiteDebugSettings(mutation = {}) {
             if (Object.prototype.hasOwnProperty.call(siteDebugSettings, key)) {
                 return { ok: false, reason: "exists", key };
             }
-            siteDebugSettings[key] = normalizeDebugValue(mutation.value);
+            setOwnRecordValue(siteDebugSettings, key, normalizeDebugValue(mutation.value));
         } else if (type === "merge" || type === "mergeForUrl") {
-            const current = siteDebugSettings[key] || {};
+            const current = Object.prototype.hasOwnProperty.call(siteDebugSettings, key)
+                ? siteDebugSettings[key]
+                : {};
             const patch = mutation.patch && typeof mutation.patch === "object" ? mutation.patch : {};
-            siteDebugSettings[key] = normalizeDebugValue({ ...current, ...patch });
+            setOwnRecordValue(siteDebugSettings, key, normalizeDebugValue({ ...current, ...patch }));
         } else if (type === "remove" || type === "removeForUrl") {
             delete siteDebugSettings[key];
         } else if (type === "rename") {
@@ -198,7 +211,7 @@ function mutateSiteDebugSettings(mutation = {}) {
                 return { ok: false, reason: "exists", key: newKey };
             }
             if (newKey !== key) {
-                siteDebugSettings[newKey] = siteDebugSettings[key];
+                setOwnRecordValue(siteDebugSettings, newKey, siteDebugSettings[key]);
                 delete siteDebugSettings[key];
             }
             await storageSet({ siteDebugSettings });
@@ -644,18 +657,18 @@ async function migrateSeparatedSiteDebugSettingsOnce() {
             if (!value || typeof value !== "object" || !value.debug || typeof value.debug !== "object") continue;
             if (!Object.prototype.hasOwnProperty.call(siteDebugSettings, key)) {
                 const debug = value.debug;
-                siteDebugSettings[key] = {
+                setOwnRecordValue(siteDebugSettings, key, {
                     debugMode: !!debug.debugMode,
                     forceDrmCapture: !!debug.forceDrmCapture,
                     forceCorsCapture: !!debug.forceCorsCapture,
                     debugRouteMode: debug.debugRouteMode === "webaudio" || debug.debugRouteMode === "native"
                         ? debug.debugRouteMode
                         : "auto"
-                };
+                });
             }
             const next = { ...value };
             delete next.debug;
-            siteSettings[key] = next;
+            setOwnRecordValue(siteSettings, key, next);
             audioChanged = true;
         }
 
@@ -767,14 +780,23 @@ if (browserApi && browserApi.runtime && browserApi.runtime.onMessage) {
 
         if (message.command === "topUrlChanged") {
             const tabId = sender && sender.tab && sender.tab.id;
-            const url = typeof message.url === "string" && message.url
-                ? message.url
-                : (sender && sender.tab && sender.tab.url ? sender.tab.url : "");
-            if (Number.isInteger(tabId)) {
-                actionSetBadgeText({ tabId, text: "" }).catch(handleError);
-                actionSetTitle({ tabId, title: "Volume Control" }).catch(handleError);
-                tabsSendMessage(tabId, { command: "profileUrlChanged", url }).catch(() => {});
+            const tabUrl = sender && sender.tab && sender.tab.url;
+            if (!Number.isInteger(tabId) || sender.frameId !== 0 || !tabUrl) return false;
+            let url = tabUrl;
+            try {
+                const requested = new URL(String(message.url || ""));
+                const current = new URL(tabUrl);
+                const sameOrigin = requested.origin === current.origin &&
+                    requested.protocol === current.protocol;
+                if (sameOrigin && /^(https?:|file:)$/.test(requested.protocol)) {
+                    url = requested.href;
+                }
+            } catch (e) {
+                // Use the browser-provided tab URL if the page supplied an invalid URL.
             }
+            actionSetBadgeText({ tabId, text: "" }).catch(handleError);
+            actionSetTitle({ tabId, title: "Volume Control" }).catch(handleError);
+            tabsSendMessage(tabId, { command: "profileUrlChanged", url }).catch(() => {});
             sendResponse({});
             return false;
         }

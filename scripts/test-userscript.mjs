@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Script } from 'node:vm';
+import { runInNewContext, Script } from 'node:vm';
 import { test } from 'node:test';
 
 const template = readFileSync(new URL('../tampermonkey/userscript-template.js', import.meta.url), 'utf8');
@@ -46,6 +46,64 @@ test('generated userscript has no unresolved build placeholders and parses', () 
   assert.doesNotMatch(generated, /__ENGINE_SOURCE__|__POPUP_CSS__|__VERSION__/);
   assert.match(generated, /@version\s+\d+(?:\.\d+){1,3}/);
   new Script(generated, { filename: 'volume-control.user.js' });
+});
+
+test('Tampermonkey URL and access-list matching covers wildcard, port, and legacy clip entries', () => {
+  const start = template.indexOf('    function canonicalHost(host)');
+  const end = template.indexOf('    function gmKeys()', start);
+  assert.ok(start >= 0 && end > start, 'userscript matching helpers must have stable boundaries');
+  const context = {
+    URL,
+    HOST: 'www.example.com',
+    MULTI_LABEL_PUBLIC_SUFFIXES: new Set(['tv', 'io', 'co.uk', 'github.io'])
+  };
+  runInNewContext(template.slice(start, end), context);
+
+  assert.equal(context.entryMatchesUrl('*.example.com', 'https://sub.example.com/'), true);
+  assert.equal(context.entryMatchesUrl('*.example.com', 'https://example.com/'), false);
+  assert.equal(context.entryMatchesUrl('example.com/videos/*', 'https://example.com/videos'), true);
+  assert.equal(context.entryMatchesUrl('example.com/videos/*', 'https://example.com/videos/a/b'), true);
+  assert.equal(context.entryMatchesUrl('example.com/*/season/*', 'https://example.com/show/season/1'), true);
+  assert.equal(context.entryMatchesUrl('www.tv', 'https://www.tv/'), true);
+  assert.equal(context.entryMatchesUrl('www.tv', 'https://example.tv/'), false);
+  assert.equal(context.entryMatchesUrl('co.uk', 'https://example.co.uk/'), false);
+  assert.equal(context.entryMatchesUrl('github.io', 'https://owner.github.io/'), false);
+  assert.equal(context.isPublicSuffixDomain('co.uk/path'), true);
+  assert.equal(context.isPublicSuffixDomain('github.io'), true);
+  assert.equal(context.isPublicSuffixDomain('owner.github.io'), false);
+  assert.equal(context.entryMatchesUrl('localhost:3000', 'http://localhost:3000/'), true);
+  assert.equal(context.entryMatchesUrl('localhost:3000', 'http://localhost:3001/'), false);
+  assert.equal(context.entryMatchesUrl(
+    'www.twitch.tv/*/clip/*',
+    'https://www.twitch.tv/clip/SomeClipId'
+  ), true);
+  assert.equal(context.isUrlRememberedByEntry(
+    'http://localhost:3001/',
+    'localhost:3000'
+  ), false);
+  assert.equal(context.isUrlRememberedByEntry(
+    'http://localhost:3000/',
+    'localhost:3000'
+  ), true);
+  assert.equal(context.getSiteSettingsKey(
+    { 'localhost:3000': { volume: 1 } },
+    'http://localhost:3001/'
+  ), null);
+  assert.equal(context.getSiteSettingsKey({}, 'http://constructor/'), null);
+  assert.equal(context.getSiteSettingsKey(
+    { 'example.com/videos/*': { volume: 1 } },
+    'https://example.com/videos/a/b'
+  ), 'example.com/videos/*');
+});
+
+test('page hook handshake avoids a persistent page-world installation marker', () => {
+  assert.doesNotMatch(pageAudioHook, /__volumeControlPageAudioHook|Symbol\.for\(['"]volume-control\.page-audio-hook/);
+  assert.doesNotMatch(generated, /__volumeControlPageAudioHook|Symbol\.for\(['"]volume-control\.page-audio-hook/);
+  assert.match(pageAudioHook, /postToContentScript\("hookReady"\)/);
+  assert.match(template, /data\.command === 'hookReady'/);
+  assert.match(template, /handshake: true/);
+  assert.match(template, /if \(injectEngineInline\(\)\) sendState\(\)/);
+  assert.match(template, /injectEngineSandbox\(\);\s*sendState\(\)/);
 });
 
 

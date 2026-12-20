@@ -184,7 +184,7 @@ jobs:
           # the manifest version with an optional .N revision suffix.
           if ($text -notmatch (("(?m)^//\s*@version\s+" + [regex]::Escape($manifest.version)) + "(\.\d+)?\s*$")) { throw "Userscript @version does not match manifest v$($manifest.version) (+ userscript revision)." }
           if ($text -match "__ENGINE_SOURCE__|__POPUP_CSS__|__VERSION__") { throw "Userscript contains unsubstituted placeholders." }
-          if (-not $text.Contains("__volumeControlPageAudioHook")) { throw "Userscript does not embed the page-audio-hook engine." }
+          if (-not $text.Contains("function handleBridgeMessage(event)")) { throw "Userscript does not embed the page-audio-hook engine." }
 
           node --check tampermonkey/volume-control.user.js
           if ($LASTEXITCODE -ne 0) { throw "Userscript failed node --check." }

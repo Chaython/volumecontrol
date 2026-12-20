@@ -21,6 +21,7 @@ const {
   isUrlBlockedByEntries,
   entriesBlockingUrl,
   getSiteSettingsKey,
+  isRestrictedUrl,
   handleError,
   BOOST_LIMIT_NOTE
 } = globalThis.VolumeControlShared;
@@ -130,10 +131,6 @@ document.addEventListener('DOMContentLoaded', () => {
       });
   }
 
-  browserApi.runtime.onMessage.addListener((message) => {
-    if (message.type === "exclusion") showError({ type: "exclusion" });
-  });
-
   if (!isAndroid) {
     document.addEventListener('keydown', () => {
       if (slider && document.activeElement !== slider) {
@@ -208,10 +205,7 @@ function handleTabs(tabs) {
         return;
     }
 
-    const protocol = currentTab.url.split(':')[0];
-    const restrictedProtocols = ['chrome', 'edge', 'about', 'extension', 'chrome-extension', 'moz-extension', 'view-source'];
-    
-    if (restrictedProtocols.includes(protocol)) {
+    if (isRestrictedUrl(currentTab.url)) {
         showError({ message: "Volume control is not available on system pages." });
         const switchLabel = document.querySelector('label[for="enable-checkbox"]');
         if(switchLabel) switchLabel.style.display = 'none';

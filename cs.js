@@ -32,7 +32,6 @@ const PAGE_BRIDGE_TOKEN = (() => {
         return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + "-" + Math.random().toString(36).slice(2);
     }
 })();
-const PAGE_BRIDGE_RESYNC_MS = 5000;
 const PAGE_BRIDGE_HEARTBEAT_MS = 3000;
 const BOOST_LIMIT_NOTES = {
     "cross-origin": "Limited by cross-origin media. Browser security only allows fallback volume control here, so you can lower volume but boosting and mono may be unavailable.",
@@ -41,7 +40,6 @@ const BOOST_LIMIT_NOTES = {
     "native-route": "Force native fallback is selected. Native HTML media volume can attenuate or mute, but boosting, mono, and Normalize require WebAudio.",
     "fallback": BOOST_LIMIT_NOTE
 };
-let pageBridgeResyncInterval = null;
 let controlProfileReady = false;
 let profileControlUrl = "";
 
@@ -1666,21 +1664,6 @@ function isAudibleMediaElement(element) {
 
 let pageBridgeHeartbeatInterval = null;
 
-function ensurePageBridgeResync() {
-    if (pageBridgeResyncInterval !== null) return;
-    // The resync interval exists to heal any drift between our cached
-    // "last synced" state and the page hook's actual state (e.g. the hook
-    // reset itself after a heartbeat timeout). The skip-cache in
-    // syncPageAudioHook would defeat that purpose if we always skipped, so
-    // every 6th tick (~30s) we force a full state send.
-    let resyncCount = 0;
-    pageBridgeResyncInterval = setInterval(() => {
-        resyncCount++;
-        if (resyncCount % 6 === 0) lastSyncedPageAudioState = null;
-        syncPageAudioHook();
-    }, PAGE_BRIDGE_RESYNC_MS);
-}
-
 function ensurePageBridgeHeartbeat() {
     if (pageBridgeHeartbeatInterval !== null) return;
     // Send an initial heartbeat immediately so the page hook doesn't think
@@ -1690,10 +1673,6 @@ function ensurePageBridgeHeartbeat() {
 }
 
 function stopPageBridgeTimers() {
-    if (pageBridgeResyncInterval !== null) {
-        clearInterval(pageBridgeResyncInterval);
-        pageBridgeResyncInterval = null;
-    }
     if (pageBridgeHeartbeatInterval !== null) {
         clearInterval(pageBridgeHeartbeatInterval);
         pageBridgeHeartbeatInterval = null;
@@ -1789,6 +1768,7 @@ function registerMediaElement(element) {
     // Track all media elements (even page-managed ones) so applyState can
     // iterate knownMediaElements instead of calling querySelectorAll.
     if (tc.vars.knownMediaElements) tc.vars.knownMediaElements.add(element);
+    if (controlProfileReady && !tc.vars.isBlocked) ensurePageBridgeHeartbeat();
 
     // Attach the encrypted listener BEFORE the page-managed early return
     // below. The page-audio hook claims elements at creation time, so without
@@ -2421,8 +2401,6 @@ async function start() {
         // and actual reloads still start from default 0 dB controls.
 
         applyState();
-        ensurePageBridgeResync();
-        ensurePageBridgeHeartbeat();
         initWhenReady();
     } catch (e) {
         if (tc.settings.debugMode) log(`start() storage read failed: ${e && e.message}`, 2);
@@ -2470,6 +2448,11 @@ window.addEventListener("message", (event) => {
         return;
     }
 
+    if (data.command === "pageActivity") {
+        ensurePageBridgeHeartbeat();
+        return;
+    }
+
     if (data.command === "meterUpdate") {
         // Ignore an in-flight page meter tick if Normalize was just disabled
         // or the site became blocked. Otherwise it could restore the old
@@ -2493,6 +2476,7 @@ window.addEventListener("message", (event) => {
     // the state, even if it hasn't changed from our perspective.
     lastSyncedPageAudioState = null;
     syncPageAudioHook();
+    ensurePageBridgeHeartbeat();
 });
 
 // Keep content script state in sync when settings change in the extension UI

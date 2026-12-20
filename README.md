@@ -52,7 +52,7 @@ Sources live in the [`tampermonkey/`](tampermonkey/) folder at the repository ro
 
 - **Remember** controls whether settings persist across browser sessions. With it off, each tab keeps its own unsaved volume, mono, and mute state through playlists and single-page-app navigation; a new tab or full reload starts from defaults.
 - Whitelist authorization is independent from remembered audio settings.
-- Exclusion entries can match a whole domain or a URL path. For example, `www.twitch.tv/*/clip/*` excludes matching clip pages without blocking all of Twitch. In path patterns, `*` matches any characters except `/`.
+- Exclusion entries can match a whole domain, subdomains, or a URL path. For example, `*.example.com` matches subdomains of `example.com` (not the apex), while `www.twitch.tv/*/clip/*` excludes matching clip pages without blocking all of Twitch. Path `*` wildcards can span `/`; a trailing `/*` also matches the path without the final slash (for example, `example.com/videos/*` matches `/videos`, `/videos/a`, and `/videos/a/b`). Explicit ports are preserved, so `localhost:3000` only matches that port. A curated set of common public suffixes, including `co.uk` and `github.io`, is rejected as site entries.
 - The options page supports adding path-scoped exclusions, including `example.com/videos`. The popup's Active toggle removes every exclusion entry that currently blocks the page, and the popup explains when the current page is blocklisted.
 - Legacy Twitch exclusions are migrated so old path entries do not accidentally block the entire domain.
 
@@ -290,13 +290,12 @@ The extension reads page audio/video elements locally in your browser only so it
 Volume Control asks for the browser permissions needed to control audio reliably across modern websites:
 
 - `storage`: Saves your volume settings, mono setting, remembered site settings, exclusion list, whitelist/blacklist mode, and debug preference locally in your browser.
-- `activeTab`: Lets the popup identify and update the current tab after you interact with the extension, without requesting broader tab access.
-- `<all_urls>` host permission: Allows the content scripts to run on websites where audio or video may exist. This is needed because users can play HTML5 media on almost any site, and the extension has to access page-local media elements and WebAudio connections to change their volume.
+- `http://*/*` and `https://*/*` host permissions: Allow the content scripts to run on web pages where audio or video may exist. Access is limited to these web schemes rather than every URL scheme.
 - `document_start` content script timing: Installs a transparent MAIN-world `AudioNode.connect` destination interceptor immediately, before asynchronous storage/profile resolution, so early WebAudio graphs are recorded without changing their gain. Once the site's allow/block state resolves, enabled pages install the remaining media hooks and excluded pages restore the native prototypes. Loading later can still miss browser-created frames that the engine itself does not expose at `document_start`.
 - `all_frames` content script access: Lets the extension work with audio/video inside embedded frames, such as video players, social embeds, and media hosted from another domain. Without frame access, only top-level page media would be controllable.
 - `file:///*` content script match: Allows the extension to work on local media files when the browser permits extension access to file URLs.
 
-AMO/Chrome Web Store review note: the broad host access, early `document_start` injection, and `all_frames` access are used only to detect and route page-local HTML5 media and WebAudio before playback begins. Volume Control does not collect browsing history, inspect page content for analytics, inject ads, or send page URLs, media metadata, audio content, or settings to a server.
+AMO/Chrome Web Store review note: host access, early `document_start` injection, and `all_frames` access are used only to detect and route page-local HTML5 media and WebAudio before playback begins. The page-world hook and its bridge are observable to scripts running in the same page; bridge traffic is limited to control/activity events and heartbeats while media or WebAudio activity is present. Volume Control does not collect browsing history, inspect page content for analytics, inject ads, or send page URLs, media metadata, audio content, or settings to a server.
 
 <img width="472" height="182" alt="firefox_sqvsowk1NI" src="https://github.com/user-attachments/assets/7790e01c-ccb5-41c1-b24c-0ac4123b35ab" />
 
@@ -351,285 +350,9 @@ The build creates separate Firefox and Chromium packages under `dist/`, using th
 
 </details>
 
-# 📝 Changelog
+## 📝 Changelog
 
-<details>
-<summary>📝 View complete changelog (Versions 6.0–7.0)</summary>
-
-## 🚀 Changes since V6.16 (through V7.0)
-
-**V7.0 is the first stable, non-prerelease published build with audio normalization.** Normalization was developed in earlier prerelease builds; V7.0 is its first stable release. It responds faster when music gets louder, recovers smoothly when it gets quieter, and prevents peak-headroom logic from forcing unnecessary negative gain. Debug mode also exposes per-route RMS/peak/gain diagnostics. See [signal flow](#signal-flow) and [limitations](#unsupported-media-and-practical-limits).
-
-These updates improve Firefox media compatibility, restore volume after track changes, add path-based site exclusions and per-site debug profiles, harden release-build minification, and refine automatic loudness response. See the [full source comparison](https://github.com/Chaython/volumecontrol/compare/V6.11...master).
-
----
-
-<details open>
-<summary>🚀 Version 7.0 — Patch Notes</summary>
-
-- **Improve Music-mode section response:** RMS tracking now reacts to louder sections with a 350 ms attack and follows quieter sections with a 900 ms release, reducing the lag between the music and automatic gain.
-- **Keep peak headroom from over-attenuating:** the peak envelope limits positive automatic boost only; it cannot independently demand negative gain.
-- **Recover smoothly from attenuation:** after the 2.5-second warm-up, existing attenuation returns toward unity more quickly while preserving protection across dramatic pauses and immediately shedding unsafe positive boost after a fresh peak.
-- **Add focused normalization diagnostics:** debug mode reports input RMS, input sample peak, peak envelope, desired gain, and applied gain per route at approximately 100 ms intervals in both the MAIN-world and isolated fallback controllers.
-- **Expand regression coverage:** add tests for peak independence, quiet-section recovery, diagnostic fields, and attenuation behavior during warm-up and silence.
-- **First stable normalization release:** V7.0 is the first non-prerelease published build to include normalization; earlier V6.16–V6.23 entries describe prerelease development.
-
-</details>
-
----
-
-<details>
-<summary>✨ Version 6.23 — Patch Notes</summary>
-
-- **Capture WebRTC/MediaStream call audio:** media assigned through `HTMLMediaElement.srcObject` is now claimed immediately, including streams whose audio tracks are added later. This covers call paths used by sites such as Snapchat Web that do not use a normal URL-backed media source.
-- **MediaStream WebAudio fallback:** when a browser rejects `createMediaElementSource()` for a stream-backed call element, Volume Control can fall back to `createMediaStreamSource()` and silence the element's native duplicate while the extension graph is active. The fallback intentionally avoids the "element already owns a MediaElementSource" case so page-owned WebAudio graphs are not doubled.
-- **Immediate call/native fallback attenuation:** assigning a WebRTC `srcObject`, starting playback, browser volume resets, and source boundaries reapply attenuation immediately rather than waiting behind the normal anti-write-war throttle.
-- **Fix playlist transition spikes:** browser/source-transition corrections can bypass the 250 ms fallback write throttle, closing the short full-volume window reported during auto-next/replay while preserving throttling for ordinary audits.
-- **Live SPA path profiles:** `pushState`, `replaceState`, `popstate`, hash changes, and browser tab URL updates now trigger remembered/debug/whitelist/blocklist re-resolution in every frame. Path profiles no longer require a full reload on YouTube/Netflix/Plex-style navigation.
-- **Prevent stale async profile state:** content-script profile refreshes use a generation token so an older storage/top-URL lookup cannot finish late and overwrite newer navigation/settings state.
-- **Correct blocklist path semantics:** host names remain case-insensitive, URL paths preserve case, query strings/fragments are discarded, and a non-wildcard directory entry such as `example.com/videos` applies to that path and descendants.
-- **Deterministic remembered-profile precedence:** matching profiles now rank path scope, exact host, literal path specificity, wildcard count, and domain specificity instead of relying only on key-string length.
-- **Reduce remembered-setting lost updates:** options-page edits are serialized and re-read the latest storage before mutation; popup remembered writes are serialized as well.
-- **Release version:** bump the extension from 6.22 to 6.23.
-
-</details>
-
----
-
-<details>
-<summary>🛠️ Version 6.22 — Patch Notes</summary>
-
-- **True URL/path remembered profiles:** remembered settings and whitelist entries may now use paths such as `example.com/videos`; a path applies to itself and descendants, and `*` can match within a path segment. Existing domain-only settings remain backward compatible.
-- **Embedded-player profile consistency:** content scripts in cross-origin iframes now resolve remembered volume, mono, mute, whitelist state, and debug overrides against the top-level tab URL via the background service. CDN/player frames no longer silently use a different profile from the page the user remembered.
-- **Preserve per-site debug settings from hotkeys:** keyboard volume/mono/mute updates merge into the current remembered record instead of replacing it, so the nested per-site debug profile survives hotkey use.
-- **Fix local-file memory:** all contexts now use the canonical `file` key, while still recognizing the legacy `Local File` key.
-- **Harden release output deletion:** `build.ps1` explicitly rejects the repository root and sibling paths that merely share the repository-name prefix, preventing an unsafe `-OutputDir .` from recursively deleting the checkout.
-- **Add CI:** Windows GitHub Actions now runs `npm ci`, the regression suite, a full Firefox/Chrome package build, and uploads the generated ZIPs on pushes, pull requests, and manual runs.
-- **Expand regression coverage:** tests now cover URL/path profile precedence, wildcard matching, local-file compatibility, iframe top-URL inheritance, hotkey profile preservation, and dangerous build-output paths.
-- **Release version:** bump the extension from 6.21 to 6.22.
-
-</details>
-
----
-
-<details>
-<summary>🛠️ Version 6.21 — Patch Notes</summary>
-
-- **Remember debug options per site:** remembered-site profiles can now store Debug Highlight, Force DRM Audio Capture, Skip CORS Media Guard, and HTML Media Route Override. With **Site debug** disabled, a remembered site continues to inherit the global debug defaults.
-- **Preserve per-site debug profiles:** popup volume/mono/mute saves keep the optional debug object instead of replacing the remembered record.
-- **Minify CSS release assets:** packaged `.css` files are optimized with pinned `clean-css 5.3.3` level-1 optimization, with URL rebasing disabled.
-- **Minify HTML release assets:** packaged `.html` files are minified with pinned `html-minifier-terser 7.2.0` using conservative whitespace handling. Inline JavaScript/CSS minification stays disabled because standalone assets are handled by their dedicated minifiers.
-- **Expand build regression tests:** both browser packages must show smaller JS/CSS/HTML output while the source tree remains byte-for-byte unchanged; tests also verify important popup/options IDs, script references, CSS custom properties, and per-site debug styles survive minification.
-- **Release version:** bump the extension from 6.20 to 6.21.
-
-</details>
-
----
-
-<details>
-<summary>📚 Versions 6.15–6.20 — Patch Notes</summary>
-
-The 6.15–6.20 line covers exclusion UX, build hardening, debug routing controls, limiter consistency fixes, and mono-availability handling.
-
-- **Fixed broken release builds:** replaced regex-based comment stripping that could corrupt JavaScript and prevent the extension from starting. Terser now removes comments and unnecessary whitespace while preserving names, regex literals, template contents, and UTF-8 text.
-- **Clearer exclusion messages:** the popup identifies the blocklist entry disabling the current page and explains how to re-enable it. Whitelist exclusions point to the explicit Allowed Sites list, which is independent from Remembered Settings. Exclusion status is read directly from saved settings, so it also works when the content script cannot reply.
-- **Easier list editing:** press Enter to add a site or path in Settings. Duplicate blocklist entries and remembered sites show an inline notice and keep the typed text for editing.
-- **Safer build failures:** check for Node, the minifier helper, and Terser before replacing existing output. Invalid JavaScript stops packaging instead of producing a broken ZIP. Original source files stay unchanged.
-- **Added build regression checks:** `npm test` builds both browser variants and checks minification, script parsing, regex/template/Unicode behavior, URL and blocklist helpers, source preservation, and failure handling. Test fixtures and build tools are excluded from release packages.
-- **Add dangerous DRM capture override:** Settings now includes a debug-only option that bypasses DRM/EME routing safeguards and attempts WebAudio capture anyway. The UI warns that this may mute audio, stop protected media from loading, or break playback; cross-origin safety checks remain enforced.
-- **Add routing diagnostics:** Settings now also has a debug-only CORS bypass and an HTML-media route override (Automatic / Force WebAudio / Force native fallback). These are intentionally dangerous compatibility tools; CORS-bypassed WebAudio can output silence, and forced native fallback cannot boost or mono-process HTML media.
-- **Fix playlist transition volume spikes:** the page's own media volume is tracked separately from Volume Control's dB gain. Native attenuation is applied immediately when a site rewrites `video.volume`, while existing WebAudio routes remain associated with reused media elements across playlist transitions.
-- **Fix debug override limiter consistency (v6.19):** DRM and CORS debug overrides now apply at the final boost-limit verdict layer too, so stale fallback flags, MAIN-world aggregate restrictions, and iframe reports cannot keep the popup/slider clamped after the matching override is enabled. Force WebAudio remains a routing choice; DRM/CORS bypasses remain independent explicit safety overrides.
-- **Disable unavailable mono controls (v6.20):** the popup now disables and visually de-emphasizes Mono whenever the active route cannot provide WebAudio channel processing, including restricted/cross-origin fallback and forced-native debug routing.
-- **Build setup:** Node.js 18+ and `npm ci` are now required. `build.ps1` runs minification and packaging; `npm test` runs the regression checks separately.
-
-</details>
-
----
-
-<details>
-<summary>🛠️ Version 6.14 — Patch Notes</summary>
-
-- **Faster boosting on clear media:** replaced the fixed three-second routing delay on pages that probe DRM support with playback-progress checks. Clear media, such as Plex direct-play content, can be boosted once playback advances without DRM evidence.
-- **Path-based exclusions in Settings:** add entries such as `example.com/videos` or `example.com/videos/*`. A `*` matches characters within a path segment; entries without a path still block the domain and its subdomains.
-- **Earlier legacy cleanup:** remove obsolete Twitch defaults during extension install/update, browser startup, and background initialization, in addition to the content-script migration.
-- **Recheck changing media:** reset playback-progress checks when a source changes or the page creates media keys, so a previous source's progress does not clear the new source for routing.
-
-</details>
-
----
-
-<details>
-<summary>🛠️ Version 6.13 — Patch Notes</summary>
-
-- **More reliable volume across track changes:** retry delayed native-volume corrections and periodically check for volume drift when sites reset their players, addressing playlist transitions and replayed clips.
-- **Fix Firefox DRM startup ordering:** wait for media keys to attach before routing protected audio, addressing player failures caused by capturing audio too early. Firefox identification also takes priority over Chromium-style capability hints.
-- **Reduce false DRM restrictions:** checking whether the browser supports DRM no longer automatically clamps clear media to 0 dB or displays a restriction warning. The restriction verdict now requires evidence from the media element.
-- **Fix legacy Twitch exclusions:** match stored path entries against their paths instead of blocking the entire domain, and remove obsolete default Twitch entries in a one-time migration.
-- **Make the Active switch recover excluded pages:** enabling the extension removes every blocklist entry matching the current URL before reloading, including legacy and wildcard entries.
-
-</details>
-
----
-
-<details>
-<summary>🛠️ Version 6.12.2 — Patch Notes</summary>
-
-- **Declare Chromium 121 as the minimum version:** make the compatibility requirement for the shared source manifest explicit. Firefox's minimum remains 128.
-
-</details>
-
----
-
-<details>
-<summary>🛠️ Version 6.12.1 — Patch Notes</summary>
-
-- **Fix Firefox loading from the source folder:** declare Firefox background scripts alongside Chromium's service worker, with `shared.js` loaded before `background.js`.
-- **Respect site-controlled mute:** fallback volume handling only clears a native mute applied by the extension, rather than unmuting media the site had muted.
-- **Limit repeated volume writes while paused:** apply the same rate limit used during playback when a site's volume manager keeps changing the native volume.
-- **Preserve player borders:** normal audio-hook setup no longer clears a site's inline border when extension debugging is off.
-
-</details>
-
----
-
-<details>
-<summary>🛠️ Version 6.12 — Patch Notes</summary>
-
-- **Enable Firefox DRM audio controls:** allow boosting and mono processing for protected audio on Firefox instead of applying Chromium's DRM restriction to every browser.
-- **Keep browser-specific safeguards:** Chromium and unidentified engines continue to use native volume fallback for protected media. Cross-origin media without the required CORS access remains restricted on all engines.
-
-</details>
-
----
-
-<details>
-<summary>🛠️ Version 6.11 — Patch Notes</summary>
-
-- Fixed   [HIGH] Extension disable/update or hook heartbeat loss silenced long-playing tracks: routed media's only audio path was disconnected; playing elements now keep their route wired at unity gain
-- Fixed   [HIGH] Page AudioContexts suspended by the Bluetooth idle sweep were never resumed (site SFX/game audio stayed silent); new destination connections now revive them, page-initiated suspensions are respected
-- Fixed   [HIGH] Remembered "muted" was not restored on navigation — only volume and mono were re-applied on page load
-- Fixed   Restriction note flashing off/on during track changes (500 ms hysteresis on relaxation; tightening still publishes immediately)
-- Fixed   Abandoned AudioContexts were pinned forever and counted against the per-tab context quota (now WeakRef-tracked)
-- Fixed   Removed iframes stayed pinned in idle tabs (2.5 s TTL purge timer in the top frame)
-- Fixed   Players injected via `innerHTML` (jQuery `.html()`, template rendering) were invisible to detection — a MutationObserver now registers them
-- Fixed   Fallback-volume write war with sites that write volume back on every `volumechange` (250 ms per-element rate limit, self-healing)
-- Fixed   `toggle-mute` could not unmute stateless tabs; remembered-settings writes used stale snapshots; bare "www." domain entries never matched; popup verdict went stale while open (1 s refresh that never touches the slider mid-drag); autoplay-suspended contexts revive on the first user gesture
-- Verified     Every function exercised live in a real browser across 6 realistic player patterns (parser video, detached cross-origin CDN audio, innerHTML-injected video, WebAudio-only graphs, cross-origin elements, EME ClearKey DRM) — 19/19 checks pass — plus real Widevine playback on udio.com
-
-</details>
-
----
-
-<details>
-<summary>🛠️ Version 6.10 — Patch Notes</summary>
-
-- Fixed   Missing "restricted by DRM" note on sites whose players never live in the page's DOM: detached JS-created players, shadow-DOM players, and iframe-resident media were invisible to the verdict scan — the slider offered +32 dB it could not deliver and boost was silently capped
-- New   Aggregate page-restriction flag: the MAIN-world hook publishes a "restricted"/"cross-origin" verdict over ALL tracked elements (attached, detached, or shadow-DOM), refreshed on media claim, DRM events, element lifecycle events, state applications, and a 1 s interval; changes invalidate the content script's verdict cache immediately
-- New   Cross-frame aggregation: embedded frames report their verdict to the top frame (1 s heartbeat, 2.5 s TTL) and the most restrictive live report wins — without reintroducing response races (see 6.9)
-- Improved     Dead frames relax via TTL; same-window postMessages cannot spoof verdicts; restrictions relax automatically when media goes quiescent; same-origin detached elements remain fully boostable (no false positives)
-
-</details>
-
----
-
-<details>
-<summary>🛠️ Version 6.9 — Patch Notes</summary>
-
-- Fixed   "Restricted by DRM" note flickering in and out while dragging the volume slider: state queries used unframed messaging, so the top frame (restricted, DRM) raced embedded iframes (unrestricted) and the first responder won on every slider commit. State queries now target the top frame only; apply commands still broadcast so embedded players remain controllable
-- Fixed   Latent DRM mute: routing DRM media through WebAudio succeeds at the API level but detaches the element's native output in real Chrome and feeds the graph silence. The hook now refuses to route restricted media entirely; native fallback volume keeps working
-- New   EME detection: `setMediaKeys` and `requestMediaKeySystemAccess` are wrapped (a page is flagged as using EME only when a CDM is actually granted); on EME pages, `blob:` (MSE) sources are treated as restricted from the first moment — closing the birth window before `encrypted`/keys events land
-- Improved     DRM protection is no longer masked by hook ownership; per-element `encrypted` listeners attach before the page-managed early return; the popup clamps the slider at 0 dB with a "restricted" note
-
-</details>
-
----
-
-<details>
-<summary>🛠️ Version 6.8 — Patch Notes</summary>
-
-- Fixed   Random "earrape" volume: media elements detached from the DOM but still playing (site player rebuilds, ad transitions, quality switches, SPA navigations) were dropped from tracking, freezing their WebAudio route gain at the boost level active at detach — up to +32 dB (~40×) — while the popup kept showing the correct value. Detached-but-audible elements are now kept tracked and updated; only quiescent elements are released
-- Fixed   Random silence after returning to 0 dB: idle AudioContext suspension now also counts native (unrouted) connections, so contexts with live audio are never suspended
-- Fixed   Site volume writes during the 100 ms echo-ignore window were swallowed — only the extension's own write-backs are ignored now
-- Fixed   Content-script cleanup could suspend an AudioContext while audio was still flowing (same keep-if-playing policy applied)
-- Improved     Full state re-send every ~30 s to heal hook ↔ content-script state drift (defense-in-depth on top of the heartbeat)
-
-</details>
-
----
-
-<details>
-<summary>🛠️ Version 6.4 — Patch Notes</summary>
-
-- New   Dedicated mute channel (independent of the volume slider)
-- New   Native element.muted for fallback-only media (Bluetooth-friendly)
-- New   "MUTE" browser-action badge
-- New   Muted-state slider dim + tooltip
-- New   Mute checkbox in Remembered Settings
-- Fixed effectiveGain() regression that silenced audio when extension was disabled
-- Optimized     Skip redundant enforceBoostLimit in setMute response path
-
-</details>
-
----
-
-<details>
-<summary>🛠️ Version 6.3 — Patch Notes</summary>
-
-📶 **Bluetooth fixes (7)** — context suspension/closing, unrouting at unity gain  
-🔊 **Volume spike fixes (6)** — smoother ramps, skip redundant reconnects, improved transition ordering  
-🛑 **Critical regressions fixed (2)** — replay break, `onstatechange` crash  
-🚀 **New features (2)** — heartbeat + graceful degradation, bridge version negotiation  
-⚡ **Performance (6)** — debouncing, caching, `WeakRef`, skip‑redundant‑sync  
-🔍 **Robustness (5)** — boost limit, race‑condition fixes, improved `callApi` error handling  
-♿ **Accessibility (2)** — focus management, ARIA live‑region updates  
-🧹 **Code cleanup (12)** — extracted helpers, removed duplicates, dead‑code removal  
-
-</details>
-
----
-
-<details>
-<summary>🛠️ Version 6.2 — Patch Notes</summary>
-
-- Added browser hotkeys for volume up/down, reset, and mono toggle  
-- Added native toolbar‑badge volume feedback for hotkeys and popup adjustments  
-- Hotkey changes now update remembered settings when the current site is already remembered  
-
-</details>
-
----
-
-<details>
-<summary>🛠️ Version 6.1 — Patch Notes</summary>
-
-- Removed an unused JS library  
-- Reduced Bluetooth idle power usage by disposing audio sessions more cleanly on stop  
-
-</details>
-
----
-
-<details>
-<summary>🛠️ Version 6.0 — Patch Notes</summary>
-
-- Added Manifest V3 page‑world audio integration for stricter CSP sites and app‑style audio  
-- Improved detection for dynamic audio/video elements and detached `Audio` nodes  
-- Reduced Bluetooth idle popping by avoiding generic page‑interaction resumes and lazy‑loading audio hooks  
-- Improved remembered‑site settings on app‑style pages and subdomains  
-- Restored boosting for app pages that create WebAudio connections before volume is adjusted  
-- Added direct Howler master‑gain routing for sites that hide their audio graph internals  
-- Added cross‑origin media guard/fallback so boosted CDN audio keeps playing when browsers block routed gain  
-- Added automated Firefox + Chrome package builds with separate SVG/PNG manifest icons  
-- Removed an unused third‑party DOM watcher dependency  
-- Build zips now use AMO‑compatible forward‑slash archive paths  
-- Updated project license notice to include Chaython Meredith  
-
-</details>
-
----
-
-</details>
+See [CHANGELOG.md](CHANGELOG.md) for release notes and historical development notes.
 
 <details>
 <summary>📁 Complete file reference</summary>
@@ -718,10 +441,10 @@ It guards all `chrome.*` calls with optional chaining (`if (!browserApi?.storage
 
 
 
-**5 execution contexts → 5 files** (background, page-audio-hook, cs, popup, options)
+**Current layout:** 5 execution contexts (background, page-audio-hook, cs, popup, options)
 **1 shared library → shared.js** (loaded by 4 of the 5 contexts)
 
-This is the minimum possible file count given the WebExtension API's security constraints.
+This describes the present architecture, not a required or minimum file count; files can be reorganized as the implementation evolves.
 
 
 
@@ -764,6 +487,8 @@ The script writes clean packages to `dist/`, using `ico.svg` for Firefox and `ch
 Stable releases are published on GitHub. Download the package for your browser from the [latest stable release](https://github.com/Chaython/volumecontrol/releases/latest). Firefox and Chromium packages use their respective browser-specific assets and manifests.
 
 A **rolling release** is also published as a daily prerelease when releasable code changes are detected — extension changes, the Tampermonkey userscript, and the userscript's embedded sources all count as releasable. For the newest development build, see the [GitHub releases page](https://github.com/Chaython/volumecontrol/releases) and choose the latest prerelease; Tampermonkey users can install the prerelease's `volume-control.user.js` directly over an existing install.
+
+The Publish workflow references the `release-publishing` environment for GitHub release/tag and userscript-sync writes, and `browser-store-publishing` for store credentials. Configure required reviewers and deployment branch restrictions for these environments in repository settings; declaring an environment in workflow YAML alone does not enable approval protection.
 
 ***
 

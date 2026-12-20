@@ -2,7 +2,14 @@
     const browserApi = (typeof browser !== 'undefined') ? browser : (typeof chrome !== 'undefined' ? chrome : null);
     const MIN_DB = -32;
     const MAX_DB = 32;
-    const RESTRICTED_PROTOCOLS = ['chrome', 'edge', 'about', 'extension', 'chrome-extension', 'moz-extension', 'view-source'];
+    const SUPPORTED_PROTOCOLS = new Set(['http:', 'https:', 'file:']);
+    const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
+        'app', 'biz', 'co', 'com', 'dev', 'edu', 'gov', 'info', 'int', 'io',
+        'mil', 'name', 'net', 'org', 'tv', 'uk', 'xyz',
+        'ac.uk', 'co.in', 'co.jp', 'co.kr', 'co.nz', 'co.uk', 'com.au', 'com.br',
+        'com.cn', 'com.hk', 'com.mx', 'com.sg', 'com.tr', 'com.tw', 'edu.au',
+        'gov.au', 'gov.uk', 'net.au', 'net.uk', 'org.au', 'org.uk', 'github.io'
+    ]);
 
     function normalizeDb(value) {
         const n = Number(value);
@@ -74,31 +81,21 @@
             };
 
             try {
+                if (typeof browser !== 'undefined' && browserApi === browser) {
+                    const result = method(...args);
+                    if (result && typeof result.then === 'function') {
+                        result.then((value) => finish(null, value), (error) => finish(error));
+                    } else {
+                        finish(null, result);
+                    }
+                    return;
+                }
                 const result = method(...args, callback);
                 if (result && typeof result.then === 'function') {
                     result.then((value) => finish(null, value), (error) => finish(error));
                 }
-                // Callback-style API: wait for callback to fire.
-            } catch (callbackError) {
-                // Only retry without callback if the error specifically indicates
-                // an argument/callback mismatch. Other errors (e.g., permission
-                // denied) are propagated immediately to avoid duplicating side
-                // effects from a partially-executed first call.
-                const msg = callbackError && callbackError.message ? callbackError.message : String(callbackError);
-                if (/argument|callback|Incorrect number of arguments/i.test(msg)) {
-                    try {
-                        const result = method(...args);
-                        if (result && typeof result.then === 'function') {
-                            result.then((value) => finish(null, value), (error) => finish(error));
-                        } else {
-                            finish(null, result);
-                        }
-                    } catch (promiseError) {
-                        finish(promiseError || callbackError);
-                    }
-                } else {
-                    finish(callbackError);
-                }
+            } catch (error) {
+                finish(error);
             }
         });
     }
@@ -169,7 +166,8 @@
         } catch (e) {
             host = host.toLowerCase();
         }
-        host = host.toLowerCase().replace(/\.$/, "").replace(/^www\./, "");
+        host = host.toLowerCase().replace(/\.$/, "");
+        if (host.startsWith("www.") && host.slice(4).includes(".")) host = host.slice(4);
         return host;
     }
 
@@ -190,6 +188,7 @@
             return {
                 file: false,
                 domain: canonicalizeHostname(parsed.hostname),
+                port: parsed.port,
                 path,
                 query: parsed.search ? parsed.search.slice(1) : ""
             };
@@ -200,7 +199,29 @@
 
     function normalizeDomainInput(value) {
         const parsed = parseSiteLikeInput(value);
-        return parsed && !parsed.file ? parsed.domain : "";
+        return parsed && !parsed.file ? formatHostAndPort(parsed.domain, parsed.port) : "";
+    }
+
+    function formatHostAndPort(host, port) {
+        return host + (port ? `:${port}` : "");
+    }
+
+    function hostMatchesSaved(currentHost, currentPort, savedHost, savedPort) {
+        if (savedPort && currentPort !== savedPort) return false;
+        if (savedHost.startsWith("*.")) {
+            const suffix = savedHost.slice(2);
+            if (MULTI_LABEL_PUBLIC_SUFFIXES.has(suffix)) return false;
+            return currentHost !== suffix && currentHost.endsWith(`.${suffix}`);
+        }
+        if (MULTI_LABEL_PUBLIC_SUFFIXES.has(savedHost)) return false;
+        return currentHost === savedHost || currentHost.endsWith(`.${savedHost}`);
+    }
+
+    function isPublicSuffixDomain(value) {
+        const parsed = parseSiteLikeInput(value);
+        if (!parsed || parsed.file) return false;
+        const host = parsed.domain.startsWith("*.") ? parsed.domain.slice(2) : parsed.domain;
+        return MULTI_LABEL_PUBLIC_SUFFIXES.has(host);
     }
 
     function extractRootDomain(url, options = {}) {
@@ -213,9 +234,10 @@
     }
 
     function domainMatchesSaved(domain, savedDomain) {
-        const current = normalizeDomainInput(domain);
-        const saved = normalizeDomainInput(savedDomain);
-        return Boolean(current && saved && (current === saved || current.endsWith(`.${saved}`)));
+        const current = parseSiteLikeInput(domain);
+        const saved = parseSiteLikeInput(savedDomain);
+        return Boolean(current && saved && !current.file && !saved.file &&
+            hostMatchesSaved(current.domain, current.port, saved.domain, saved.port));
     }
 
     // Remembered settings are path-scoped by default. A caller that represents
@@ -227,7 +249,7 @@
         if (!parsed) return "";
         if (parsed.file) return "file";
         const query = options.includeQuery && parsed.query ? `?${parsed.query}` : "";
-        return parsed.domain + parsed.path + query;
+        return formatHostAndPort(parsed.domain, parsed.port) + parsed.path + query;
     }
 
     function splitSiteSettingsEntry(entry) {
@@ -264,6 +286,7 @@
                 if (!/^https?:$/.test(parsed.protocol)) return false;
                 current = {
                     domain: canonicalizeHostname(parsed.hostname),
+                    port: parsed.port,
                     path: parsed.pathname || "/",
                     query: parsed.search ? parsed.search.slice(1) : ""
                 };
@@ -277,22 +300,26 @@
             if (!normalizedCurrent || normalizedCurrent === "file") return false;
             const split = splitSiteSettingsEntry(normalizedCurrent);
             if (!split) return false;
+            const currentHost = parseSiteLikeInput(split.domain);
+            if (!currentHost || currentHost.file) return false;
             current = {
-                domain: split.domain,
+                domain: currentHost.domain,
+                port: currentHost.port,
                 path: split.path || "/",
                 query: split.query || ""
             };
         }
 
-        if (!(current.domain === saved.domain || current.domain.endsWith(`.${saved.domain}`))) {
+        const savedHost = parseSiteLikeInput(saved.domain);
+        if (!savedHost || savedHost.file ||
+            !hostMatchesSaved(current.domain, current.port, savedHost.domain, savedHost.port)) {
             return false;
         }
         let pathMatches = true;
         if (saved.path) {
             if (saved.path.includes("*")) {
-                const pattern = "^" + saved.path.split("*").map(escapeRegExp).join("[^/]*") + "$";
                 try {
-                    pathMatches = new RegExp(pattern).test(current.path);
+                    pathMatches = pathWildcardRegExp(saved.path).test(current.path);
                 } catch (e) {
                     return false;
                 }
@@ -341,6 +368,13 @@
         return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     }
 
+    function pathWildcardRegExp(path) {
+        const includesBase = path.endsWith("/*");
+        const pattern = includesBase ? path.slice(0, -2) : path;
+        const body = pattern.split("*").map(escapeRegExp).join(".*");
+        return new RegExp("^" + body + (includesBase ? "(?:/.*)?" : "") + "$");
+    }
+
     function splitBlocklistEntry(entry) {
         const normalized = normalizeBlocklistEntryInput(entry);
         if (!normalized) return null;
@@ -356,17 +390,18 @@
     // create path-scoped entries:
     //   "twitch.tv/clips"        blocks only /clips on twitch (+ subdomains
     //                            of twitch.tv, consistent with bare entries)
-    //   "twitch.tv/*/clip/*"     wildcard: * matches any chars except "/"
+    //   "*.example.com"          matches subdomains, but not the apex domain
+    //   "twitch.tv/*/clip/*"     path wildcard: * spans segments
     // Pathless input canonicalizes identically to normalizeDomainInput, so
-    // domain-style entries behave exactly as before (protocol, port and
-    // "www." stripped, lowercased). A trailing "/" is meaningless for
+    // domain-style entries ignore the protocol and preserve explicit ports.
+    // A trailing "/" is meaningless for
     // matching (the matcher anchors the pattern against the pathname, and
     // sites request "/clips", not "/clips/"), so it is trimmed; a lone "/"
     // degrades to the bare-domain entry.
     function normalizeBlocklistEntryInput(value) {
         const parsed = parseSiteLikeInput(value);
         if (!parsed || parsed.file) return "";
-        return parsed.domain + parsed.path;
+        return formatHostAndPort(parsed.domain, parsed.port) + parsed.path;
     }
 
     function isUrlBlockedByEntry(url, savedEntry) {
@@ -379,20 +414,25 @@
             return domainMatchesSaved(normalizeDomainInput(url), savedEntry);
         }
 
-        // Path-scoped legacy entry: match the full URL, wildcards = "any chars
-        // except /" (the intent of "twitch.tv/*/clip/*" was clip pages).
+        // Path wildcards can span segments; a trailing "/*" includes the
+        // base path as well as all of its descendants.
         let parsed = null;
         try { parsed = new URL(String(url)); } catch (e) { parsed = null; }
         if (!parsed || !/^https?:$/.test(parsed.protocol)) return false;
         const host = canonicalizeHostname(parsed.hostname);
-        if (!(host === parts.domain || host.endsWith(`.${parts.domain}`))) return false;
+        const savedHost = parseSiteLikeInput(parts.domain);
+        if (!savedHost || savedHost.file ||
+            !hostMatchesSaved(host, parsed.port, savedHost.domain, savedHost.port)) return false;
         if (!parts.path.includes("*")) {
             return parsed.pathname === parts.path || parsed.pathname.startsWith(parts.path + "/");
         }
 
-        const pattern = "^" + parts.path.split("*").map(escapeRegExp).join("[^/]*") + "$";
         try {
-            return new RegExp(pattern).test(parsed.pathname);
+            if (pathWildcardRegExp(parts.path).test(parsed.pathname)) return true;
+            // Older Twitch entries expected a channel segment before /clip/,
+            // but current clip URLs use /clip/<id> directly.
+            return parts.domain === "twitch.tv" && parts.path === "/*/clip/*" &&
+                /^\/clip\/[^/]+$/.test(parsed.pathname);
         } catch (e) {
             return false;
         }
@@ -429,15 +469,7 @@
         const saved = splitSiteSettingsEntry(savedEntry);
         if (!saved) return [0, 0, 0, 0, 0, 0];
 
-        let currentDomain = "";
-        try {
-            const parsed = new URL(String(url));
-            currentDomain = canonicalizeHostname(parsed.hostname);
-        } catch (e) {
-            const normalized = normalizeSiteSettingsEntryInput(url);
-            const slash = normalized.indexOf("/");
-            currentDomain = slash === -1 ? normalized : normalized.slice(0, slash);
-        }
+        const currentDomain = normalizeDomainInput(url);
 
         const wildcardCount = ((saved.path || "").match(/\*/g) || []).length +
             ((saved.query || "").match(/\*/g) || []).length;
@@ -467,7 +499,9 @@
         if (!siteSettings || !url) return null;
 
         const normalizedWithQuery = normalizeSiteSettingsEntryInput(url, { includeQuery: true });
-        if (normalizedWithQuery && siteSettings[normalizedWithQuery]) return normalizedWithQuery;
+        if (normalizedWithQuery &&
+            Object.prototype.hasOwnProperty.call(siteSettings, normalizedWithQuery) &&
+            siteSettings[normalizedWithQuery]) return normalizedWithQuery;
 
         const normalized = normalizeSiteSettingsEntryInput(url);
 
@@ -485,8 +519,11 @@
 
     function isRestrictedUrl(url) {
         if (!url) return false;
-        const protocol = url.split(':')[0];
-        return RESTRICTED_PROTOCOLS.includes(protocol);
+        try {
+            return !SUPPORTED_PROTOCOLS.has(new URL(String(url)).protocol.toLowerCase());
+        } catch (e) {
+            return true;
+        }
     }
 
     // Returns true for messaging errors that are safe to ignore (content script
@@ -519,7 +556,6 @@
         browserApi,
         MIN_DB,
         MAX_DB,
-        RESTRICTED_PROTOCOLS,
         BRIDGE_VERSION,
         DEFAULT_NORMALIZER_CONFIG,
         normalizeNormalizerConfig,
@@ -550,6 +586,7 @@
         isUrlBlockedByEntry,
         isUrlBlockedByEntries,
         entriesBlockingUrl,
+        isPublicSuffixDomain,
         purgeLegacyDefaultBlocklist,
         getSiteSettingsKey,
         isRestrictedUrl,
