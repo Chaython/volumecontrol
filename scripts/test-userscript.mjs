@@ -7,9 +7,17 @@ const template = readFileSync(new URL('../tampermonkey/userscript-template.js', 
 const generated = readFileSync(new URL('../tampermonkey/volume-control.user.js', import.meta.url), 'utf8');
 const published = readFileSync(new URL('../website/public/tampermonkey/volume-control.user.js', import.meta.url), 'utf8');
 const harness = readFileSync(new URL('../website/public/tampermonkey/test-harness.html', import.meta.url), 'utf8');
+const pageAudioHook = readFileSync(new URL('../page-audio-hook.js', import.meta.url), 'utf8');
 
 test('generated and published userscripts are byte-identical', () => {
   assert.equal(published, generated);
+});
+
+test('extension and Tampermonkey History wrappers always use the native History receiver', () => {
+  for (const source of [pageAudioHook, generated]) {
+    assert.match(source, /Reflect\.apply\(original, history, arguments\)/);
+    assert.doesNotMatch(source, /original\.apply\(this, arguments\)/);
+  }
 });
 
 test('Tampermonkey metadata requests the required APIs and sandbox', () => {
