@@ -2229,7 +2229,7 @@
         '    </div>' +
         '    <div class="vc-adv-section">' +
         '      <div class="vc-adv-h">About</div>' +
-        '      <div class="vc-adv-row vc-adv-about"><span>About Volume Control <strong>v7.1.11</strong></span>' +
+        '      <div class="vc-adv-row vc-adv-about"><span>About Volume Control <strong>v7.1.12</strong></span>' +
         '        <a class="vc-adv-site" href="https://chaython.github.io/volumecontrol/" target="_blank" rel="noreferrer">chaython.github.io/volumecontrol \u2197</a></div>' +
         '      <div class="vc-adv-hint">Open Source project hosted on GitHub. Developed by Chaython.</div>' +
         '    </div>' +
