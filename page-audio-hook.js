@@ -2680,7 +2680,8 @@
     }
 
     function patchSpaNavigation() {
-        if (!window.history || window.history.__volumeControlNavigationPatched) return;
+        const history = window.history;
+        if (!history || history.__volumeControlNavigationPatched) return;
 
         const notify = () => {
             Promise.resolve().then(() => {
@@ -2692,8 +2693,10 @@
         for (const method of ["pushState", "replaceState"]) {
             const original = method === "pushState" ? nativeHistoryPushState : nativeHistoryReplaceState;
             if (typeof original !== "function") continue;
-            window.history[method] = function patchedHistoryMethod() {
-                const result = original.apply(this, arguments);
+            history[method] = function patchedHistoryMethod() {
+                // Native History methods require a History receiver. Third-party
+                // wrappers can invoke this function with an invalid receiver.
+                const result = Reflect.apply(original, history, arguments);
                 notify();
                 return result;
             };
@@ -2703,7 +2706,7 @@
         window.addEventListener("hashchange", notify, { passive: true });
 
         try {
-            Object.defineProperty(window.history, "__volumeControlNavigationPatched", {
+            Object.defineProperty(history, "__volumeControlNavigationPatched", {
                 value: true,
                 configurable: true,
                 enumerable: false
