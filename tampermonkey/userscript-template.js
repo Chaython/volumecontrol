@@ -915,6 +915,62 @@
         }
     }
 
+    // If BOTH engine-injection paths fail, the engine stays dead until the
+    // page reloads — unless we retry. A retry re-runs bootEngine() itself
+    // (inline first, then the sandbox fallback), so the engine's own
+    // Symbol.for("vc-page-audio-hook") guard makes a re-execution
+    // early-return: a retry can never install a second live engine.
+    // The retry is deferred to a user gesture (click/keydown) or a
+    // visibilitychange/focus event, with a bounded timer backstop, max
+    // MAX_RETRY_ATTEMPTS attempts — no tight loop, no infinite retry.
+    var retryAttempts = 0;
+    var MAX_RETRY_ATTEMPTS = 3;
+    var RETRY_BASE_MS = 6000;
+    var retryTimer = null;
+    var retryHandler = null;
+
+    function disarmRetry() {
+        if (retryTimer !== null) {
+            clearTimeout(retryTimer);
+            retryTimer = null;
+        }
+        if (retryHandler !== null) {
+            try {
+                document.removeEventListener('click', retryHandler);
+                document.removeEventListener('keydown', retryHandler);
+                document.removeEventListener('visibilitychange', retryHandler);
+                window.removeEventListener('focus', retryHandler);
+            } catch (e) { /* ignore */ }
+            retryHandler = null;
+        }
+    }
+
+    function attemptRetry() {
+        if (engineReady || retryAttempts >= MAX_RETRY_ATTEMPTS) {
+            disarmRetry();
+            return;
+        }
+        retryAttempts++;
+        bootEngine();
+    }
+
+    function armRetry() {
+        if (retryHandler !== null) return;
+        var attempt = function () {
+            disarmRetry();
+            attemptRetry();
+        };
+        retryHandler = attempt;
+        document.addEventListener('click', attempt, { once: true, passive: true });
+        document.addEventListener('keydown', attempt, { once: true, passive: true });
+        document.addEventListener('visibilitychange', attempt, { once: true });
+        window.addEventListener('focus', attempt, { once: true });
+        retryTimer = setTimeout(function () {
+            retryTimer = null;
+            if (!engineReady) attemptRetry();
+        }, RETRY_BASE_MS * (retryAttempts + 1));
+    }
+
     function bootEngine() {
         if (engineReady) { sendState(); return; }
         if (injectEngineInline()) sendState();
@@ -929,6 +985,7 @@
                 engineReadyPoll = null;
                 injectEngineSandbox();
                 sendState();
+                if (!engineReady) armRetry();   // definitive dual failure: bounded deferred retry
             }
         }, 100);
     }
