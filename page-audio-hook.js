@@ -93,6 +93,9 @@
     const nativeSetMediaKeys = window.HTMLMediaElement && window.HTMLMediaElement.prototype
         ? window.HTMLMediaElement.prototype.setMediaKeys
         : null;
+    const nativeClearMediaKeys = window.HTMLMediaElement && window.HTMLMediaElement.prototype
+        ? window.HTMLMediaElement.prototype.clearMediaKeys
+        : null;
     const nativeWebkitSetMediaKeys = window.HTMLMediaElement && window.HTMLMediaElement.prototype
         ? window.HTMLMediaElement.prototype.webkitSetMediaKeys
         : null;
@@ -1244,6 +1247,30 @@
                         }
                         return setResult;
                     };
+                }
+                if (typeof nativeClearMediaKeys === "function") {
+                    proto.clearMediaKeys = function patchedClearMediaKeys() {
+                        const result = nativeClearMediaKeys.apply(this, arguments);
+                        if (!EME_AUDIO_SILENCED_WHEN_ROUTED) {
+                            // Gecko: clearMediaKeys detaches keys natively - clear the
+                            // keys-attached marker so a reused element cannot retain
+                            // stale "keys attached" evidence (mirrors setMediaKeys).
+                            const el = this;
+                            Promise.resolve(result).then(() => {
+                                try {
+                                    updateEmeKeysAttachedMarker(el, null);
+                                } catch (e) {}
+                                updatePageMediaRestriction();
+                                applyMediaElementState(el);
+                            }, () => {});
+                        }
+                        return result;
+                    };
+                    Object.defineProperty(proto, "__volumeControlClearMediaKeysPatched", {
+                        value: true,
+                        configurable: true,
+                        enumerable: false
+                    });
                 }
                 if (typeof nativeWebkitSetMediaKeys === "function") {
                     proto.webkitSetMediaKeys = function patchedWebkitSetMediaKeys(mediaKeys) {

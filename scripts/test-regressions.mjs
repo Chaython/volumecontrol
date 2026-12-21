@@ -385,4 +385,60 @@ test('hook internals: cleanupTrackedMediaElement unconditionally deletes the med
         /sourceKind !== "mediaStream"/,
         'resetDirectMediaStreamRoute keeps its mediaStream guard');
 });
+// ---- 9. M9 clearMediaKeys EME marker regression ---------------------------
+//
+// patchEmeApi runs inside the page-audio-hook IIFE and is not exported, and the Node VM sandbox has no
+// HTMLMediaElement (patchEmeApi's guard requires it), so the marker-clearing behavior cannot be driven
+// functionally here — pin it at source level instead, like the M2 mediaRoutes test (review/FIX-M2.md).
+//
+// clearMediaKeys is never exported either; the assertions below pin that the native method is saved,
+// wrapped (native first, then updateEmeKeysAttachedMarker(this, null) on success, same try/catch +
+// updatePageMediaRestriction + applyMediaElementState tail as setMediaKeys), flagged, and that the
+// marker-clearing tail only runs under !EME_AUDIO_SILENCED_WHEN_ROUTED — so on Chromium the wrapper is a
+// pure delegation to the native method (harmless), while on Gecko it clears the stale keys-attached
+// marker. See review/FIX-M9.md.
+
+test('hook internals: clearMediaKeys is patched and clears vcEmeKeysAttached', () => {
+    // The native method is saved at module scope, next to nativeSetMediaKeys.
+    assert.match(hookSource, /const nativeClearMediaKeys =/,
+        'native clearMediaKeys must be saved at module scope');
+
+    // clearMediaKeys is wrapped on HTMLMediaElement.prototype.
+    assert.match(hookSource, /proto\.clearMediaKeys = function patchedClearMediaKeys/,
+        'clearMediaKeys must be patched on the prototype');
+
+    const start = hookSource.indexOf('function patchedClearMediaKeys');
+    assert.ok(start !== -1, 'patchedClearMediaKeys must exist');
+    const nextFn = hookSource.indexOf('\n    function ', start + 1);
+    const body = nextFn === -1 ? hookSource.slice(start) : hookSource.slice(start, nextFn);
+
+    // Native is called FIRST; the marker clear (null) follows on success.
+    const nativeCall = body.indexOf('nativeClearMediaKeys.apply(this, arguments)');
+    const markerClear = body.indexOf('updateEmeKeysAttachedMarker(el, null)');
+    assert.ok(nativeCall !== -1, 'patchedClearMediaKeys must call native clearMediaKeys first');
+    assert.ok(markerClear !== -1, 'patchedClearMediaKeys must clear the keys-attached marker');
+    assert.ok(nativeCall < markerClear,
+        'native clearMediaKeys must run before the marker is cleared');
+
+    // Same structure/error-handling as patchedSetMediaKeys: try/catch around
+    // the marker write, then restriction republish + state reapply.
+    assert.match(body, /try \{[\s\S]*?updateEmeKeysAttachedMarker\(el, null\)[\s\S]*?\} catch \(e\) \{\}/,
+        'marker clear must be wrapped in try/catch like setMediaKeys');
+    assert.match(body, /updatePageMediaRestriction\(\);[\s\S]*applyMediaElementState\(el\);/,
+        'marker clear tail must republish restriction and reapply element state');
+
+    // Cross-browser safety: marker clearing only runs off the Chromium
+    // (EME_AUDIO_SILENCED_WHEN_ROUTED) path; there the wrapper is pure
+    // delegation to the native method.
+    assert.match(body, /if \(!EME_AUDIO_SILENCED_WHEN_ROUTED\) \{/,
+        'marker clearing must be gated on !EME_AUDIO_SILENCED_WHEN_ROUTED');
+
+    // Patch is flagged like setMediaKeys; setMediaKeys itself is untouched.
+    assert.match(hookSource, /__volumeControlClearMediaKeysPatched/,
+        'clearMediaKeys patch must be flagged');
+    assert.match(hookSource, /function patchedSetMediaKeys\(mediaKeys\)/,
+        'setMediaKeys patch must remain intact');
+    assert.match(hookSource, /updateEmeKeysAttachedMarker\(el, mediaKeys\)/,
+        'setMediaKeys must still set (not clear) the marker');
+});
 
