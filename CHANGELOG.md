@@ -11,6 +11,7 @@
 - The Tampermonkey userscript's "Reset all data" now deletes only the extension's own GM storage keys — the `vc-site:`, `vc-normalizer:`, `vc-debug:`, and `vc-excluded:` prefixes plus an allowlisted set of exact keys — instead of every GM key on the domain, which could destroy other userscripts' data.
 - Added a CI gate (scripts/validate-built-manifest.mjs) that validates each built Chrome and Firefox manifest carries a schema-valid background section for its target browser (chrome: service_worker only; firefox: non-empty scripts array), with a built-in self-test, catching an invalid background declaration before it can ship.
 - Hardened the background service worker's runtime.onMessage listener to reject messages from other extensions via sender authorization, closing a cross-extension privilege-escalation path that could mutate per-site volume/normalizer/debug settings and access lists; added VM-harness regression tests for foreign, own, and absent sender cases.
+- The options page now re-syncs the remembered-sites list when a rename targets an entry another writer already renamed or removed (the background's "missing" result), instead of leaving a phantom rename that silently reverts on the next refresh.
 
 ## V7.1 — Opt-in true-peak AudioWorklet limiter (October 2026)
 

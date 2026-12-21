@@ -340,6 +340,11 @@ async function renderMemoryList() {
                 if (nd === oldDomain) return;
                 const result = await mutateSiteSettings({ type: "rename", key: oldDomain, newKey: nd });
                 if (result && result.reason === "exists") alert('A remembered entry for that site/path already exists.');
+                if (result && result.reason === "missing") {
+                    // Entry was renamed/removed by another writer; re-sync UI with storage.
+                    alert('That entry was changed elsewhere; refreshing list.');
+                    renderMemoryList();
+                }
             });
 
             container.appendChild(entry);
