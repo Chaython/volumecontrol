@@ -355,3 +355,34 @@ test('userscript template ships the same linear matcher and suffix policy', () =
         assert.match(templateSource, new RegExp(`'${suffix.replace('.', '\\.')}'`), suffix);
     }
 });
+// ---- 8. M2 mediaRoutes leak regression (source-level invariant) ------
+//
+// mediaRoutes is a module-private WeakMap inside the page-audio-hook IIFE and
+// cleanupTrackedMediaElement is not exported, so the VM harness cannot invoke
+// cleanup or observe map membership. The unconditional bookkeeping delete is
+// pinned at source level instead. See review/FIX-M2.md for the test decision.
+
+test('hook internals: cleanupTrackedMediaElement unconditionally deletes the mediaRoutes entry', () => {
+    const start = hookSource.indexOf('function cleanupTrackedMediaElement');
+    const end = hookSource.indexOf('\n    function ', start + 1);
+    assert.ok(start !== -1 && end !== -1, 'cleanupTrackedMediaElement must exist');
+    const body = hookSource.slice(start, end);
+
+    // The tracking-map bookkeeping delete must run for every route kind
+    // (MediaElementSource routes included), not only under the mediaStream
+    // guard that resetDirectMediaStreamRoute keeps.
+    assert.match(body, /mediaRoutes\.delete\(element\)/,
+        'cleanupTrackedMediaElement must delete the mediaRoutes entry');
+    const head = body.slice(0, body.indexOf('mediaRoutes.delete(element)'));
+    assert.ok(!/sourceKind/.test(head),
+        'mediaRoutes.delete must not be mediaStream-guarded in cleanup');
+
+    // The mediaStream-specific delete stays guarded where it belongs.
+    const resetStart = hookSource.indexOf('function resetDirectMediaStreamRoute');
+    const resetEnd = hookSource.indexOf('\n    function ', resetStart + 1);
+    assert.ok(resetStart !== -1 && resetEnd !== -1);
+    assert.match(hookSource.slice(resetStart, resetEnd),
+        /sourceKind !== "mediaStream"/,
+        'resetDirectMediaStreamRoute keeps its mediaStream guard');
+});
+

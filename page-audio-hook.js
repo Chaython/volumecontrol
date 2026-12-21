@@ -2137,6 +2137,12 @@
         if (route) {
             cancelMediaRouteRecovery(route);
             disconnectMediaRouteOutput(route);
+            // Unconditional bookkeeping: drop the tracking entry for any route
+            // kind (MediaElementSource routes included). The only other
+            // mediaRoutes.delete is mediaStream-guarded (resetDirectMediaStreamRoute),
+            // so without this, cleanupTrackedMediaElement leaves non-mediaStream
+            // entries in the map forever — unbounded growth on media churn.
+            mediaRoutes.delete(element);
 
             // A detached paused element may later autoplay again without
             // being reinserted in the DOM or calling the patched play().
