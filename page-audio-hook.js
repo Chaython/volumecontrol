@@ -54,6 +54,7 @@
     let maintenanceTimerIds = [];
     let normalizerMeterTimerId = null;
     let howlerPollId = null;
+    let heartbeatWatchdogId = null;
     let gestureListenersInstalled = false;
     let authorizationResolved = false;
     let preflightReleaseTimer = null;
@@ -3412,6 +3413,11 @@
     function startMaintenanceTimers() {
         // Called on every state sync; update the meter separately even when
         // the lower-frequency maintenance timers are already installed.
+        // The heartbeat watchdog is ensured first and runs independently of
+        // hasAudioActivity() — a content script that dies while idle is still
+        // detected. The meter, restriction audit, sweeps and howler poll still
+        // stop when the page is idle: no idle-stop regression.
+        ensureHeartbeatWatchdog();
         syncNormalizerMeterTimer();
         if (!state.extensionActive || !state.enabled || !hasAudioActivity()) {
             stopPeriodicMaintenanceTimers();
@@ -3437,11 +3443,6 @@
             setInterval(sweepDeadDestinationConnections, 30000),
             setInterval(runRestrictionAudit, 1000),
             setInterval(sweepDetachedMediaElements, 30000),
-            setInterval(() => {
-                if (state.extensionActive && Date.now() - lastHeartbeat > HEARTBEAT_TIMEOUT_MS) {
-                    restoreNativeBehavior();
-                }
-            }, 2000)
         ];
     }
 
@@ -3459,10 +3460,27 @@
 
     function stopMaintenanceTimers() {
         stopPeriodicMaintenanceTimers();
+        if (heartbeatWatchdogId !== null) {
+            clearInterval(heartbeatWatchdogId);
+            heartbeatWatchdogId = null;
+        }
         if (mediaObserver) {
             mediaObserver.disconnect();
             mediaObserver = null;
         }
+    }
+    function ensureHeartbeatWatchdog() {
+        // The heartbeat watchdog must keep running while the page is idle:
+        // a content script that dies while silent must still be detected
+        // (M13). It is deliberately NOT part of maintenanceTimerIds, so
+        // stopPeriodicMaintenanceTimers (idle-stop) leaves it running; only
+        // the full teardown in stopMaintenanceTimers clears it.
+        if (heartbeatWatchdogId !== null || !state.extensionActive) return;
+        heartbeatWatchdogId = setInterval(() => {
+            if (state.extensionActive && Date.now() - lastHeartbeat > HEARTBEAT_TIMEOUT_MS) {
+                restoreNativeBehavior();
+            }
+        }, 2000);
     }
 
     const resumeMediaContextOnGesture = () => {

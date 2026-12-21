@@ -485,4 +485,60 @@ test('hook internals: route/unroute destination passes purge closed-context entr
               unroutePurge < unrouteGraph,
         'unroute pass purge must run before graphs.get');
 });
+// ---- 11. M13 heartbeat watchdog keeps running while idle ----------------
+//
+// startMaintenanceTimers, stopPeriodicMaintenanceTimers, the heartbeat
+// watchdog and heartbeatWatchdogId are module-private inside the
+// page-audio-hook IIFE, and the Node VM sandbox stubs setInterval (no real
+// timers), so the watchdog-stays-alive-while-idle behavior cannot be driven
+// functionally here — same as M2/M9/M10. Pin the source-level invariant
+// instead: the watchdog is a dedicated timer (heartbeatWatchdogId) started
+// by startMaintenanceTimers before the idle early-return, excluded from
+// maintenanceTimerIds (which stopPeriodicMaintenanceTimers clears on idle),
+// and cleared only by the full teardown in stopMaintenanceTimers. Its
+// restore-on-timeout semantics are unchanged. See review/FIX-M13.md.
+
+test('hook internals: heartbeat watchdog is independent of audio activity (M13)', () => {
+    const smtStart = hookSource.indexOf('function startMaintenanceTimers');
+    const smtEnd = hookSource.indexOf('\n    function ', smtStart + 1);
+    assert.ok(smtStart !== -1 && smtEnd !== -1, 'startMaintenanceTimers must exist');
+    const smtBody = hookSource.slice(smtStart, smtEnd);
+
+    // A dedicated watchdog timer id is declared alongside the other timer ids.
+    assert.match(hookSource, /let heartbeatWatchdogId = null/,
+        'heartbeatWatchdogId declared with the other timer ids');
+
+    // The watchdog is ensured before the idle early-return so it keeps
+    // running while the page is silent.
+    assert.match(smtBody, /ensureHeartbeatWatchdog\(\)/,
+        'startMaintenanceTimers ensures the heartbeat watchdog');
+    assert.ok(smtBody.indexOf('ensureHeartbeatWatchdog()') < smtBody.indexOf('stopPeriodicMaintenanceTimers()'),
+        'watchdog arranged before the idle stopPeriodicMaintenanceTimers early-return');
+
+    // The watchdog is not one of the stoppable maintenance timers.
+    const arrayStart = smtBody.indexOf('maintenanceTimerIds = [');
+    const arrayEnd = smtBody.indexOf('];', arrayStart);
+    assert.ok(arrayStart !== -1 && arrayEnd !== -1, 'maintenanceTimerIds array must exist');
+    const arrayBody = smtBody.slice(arrayStart, arrayEnd + 2);
+    assert.ok(!arrayBody.includes('restoreNativeBehavior') && !arrayBody.includes('heartbeatWatchdogId'),
+        'heartbeat watchdog must not be in maintenanceTimerIds (stopped when idle)');
+
+    // The idle stop does not clear the watchdog; the full teardown does.
+    const sptStart = hookSource.indexOf('function stopPeriodicMaintenanceTimers');
+    const sptEnd = hookSource.indexOf('\n    function ', sptStart + 1);
+    assert.ok(sptStart !== -1 && sptEnd !== -1, 'stopPeriodicMaintenanceTimers must exist');
+    assert.ok(!hookSource.slice(sptStart, sptEnd).includes('heartbeatWatchdogId'),
+        'stopPeriodicMaintenanceTimers must not clear the idle watchdog');
+
+    const teardownStart = hookSource.indexOf('function stopMaintenanceTimers');
+    const teardownEnd = hookSource.indexOf('\n    function ', teardownStart + 1);
+    assert.ok(teardownStart !== -1 && teardownEnd !== -1, 'stopMaintenanceTimers must exist');
+    assert.match(hookSource.slice(teardownStart, teardownEnd), /heartbeatWatchdogId/,
+        'stopMaintenanceTimers clears the dedicated watchdog on teardown');
+
+    // Watchdog semantics unchanged: restoreNativeBehavior on heartbeat timeout.
+    assert.match(hookSource, /Date\.now\(\) - lastHeartbeat > HEARTBEAT_TIMEOUT_MS/,
+        'watchdog still restores native behavior on heartbeat timeout');
+});
+
 
