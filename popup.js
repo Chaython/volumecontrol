@@ -620,14 +620,22 @@ async function refreshAudioControlState(tab, shouldApply = () => true) {
 async function pollAudioControlState(tab) {
     if (!tab || tab.id === undefined) return null;
     await syncRememberContext(tab).catch(handleError);
+    const volumeGenerationAtRequest = volumeRequestGeneration;
+    const volumeEditGenerationAtRequest = volumeEditGeneration;
     const response = await tabsSendMessage(tab.id, { command: "getAudioControlState" }, TOP_FRAME_OPTIONS).catch(() => null);
     const state = response && response.response ? response.response : null;
     if (!state) return null;
-    // Refresh ONLY the verdict-driven UI (note, slider range, mono/mute state).
-    // Deliberately NOT the slider value: while the user is dragging, the last
-    // committed value lags the thumb by up to the 40ms debounce, and a poll
-    // response landing mid-drag would snap the thumb back (stale-flash).
+    // Refresh the verdict-driven UI (note, slider range, mono/mute state)
+    // AND the volume slider + dB text: an out-of-band change (hotkey, another
+    // UI) must not leave the displayed value stale, or the next drag/wheel
+    // would commit the stale value and silently revert the change.
+    // The slider is NOT repainted mid-drag: volumeEditGeneration changes on
+    // every input event, so a poll landing during a drag is skipped (no
+    // stale-flash snap-back) and applies on the next poll after the drag ends.
     applyAudioControlState(state);
+    if (state.volume !== undefined &&
+        volumeGenerationAtRequest === volumeRequestGeneration &&
+        volumeEditGenerationAtRequest === volumeEditGeneration) setDisplayedVolume(state.volume);
     if (state.mono !== undefined && cached.monoCheckbox && !cached.monoPending) cached.monoCheckbox.checked = Boolean(state.mono);
     if (state.muted !== undefined && !cached.mutePending) applyMuteButtonState(state.muted);
     return state;

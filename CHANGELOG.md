@@ -12,6 +12,7 @@
 - Added a CI gate (scripts/validate-built-manifest.mjs) that validates each built Chrome and Firefox manifest carries a schema-valid background section for its target browser (chrome: service_worker only; firefox: non-empty scripts array), with a built-in self-test, catching an invalid background declaration before it can ship.
 - Hardened the background service worker's runtime.onMessage listener to reject messages from other extensions via sender authorization, closing a cross-extension privilege-escalation path that could mutate per-site volume/normalizer/debug settings and access lists; added VM-harness regression tests for foreign, own, and absent sender cases.
 - The options page now re-syncs the remembered-sites list when a rename targets an entry another writer already renamed or removed (the background's "missing" result), instead of leaving a phantom rename that silently reverts on the next refresh.
+- The action popup's periodic state poll now repaints the volume slider and dB readout — guarded by the existing mid-drag generation counters — so an out-of-band volume change (hotkey, another UI) no longer leaves a stale display that the next drag or wheel would commit and silently revert.
 
 ## V7.1 — Opt-in true-peak AudioWorklet limiter (October 2026)
 
