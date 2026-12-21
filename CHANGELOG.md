@@ -8,6 +8,7 @@
 - Restrict host permissions to HTTP(S) and local files, validate top-frame SPA URL updates, and choose Promise- versus callback-style browser APIs by browser namespace.
 - Pin workflow actions to commit SHAs, scope write permissions to release jobs, and add release environments that can be configured with reviewer/branch protections.
 - Make this file the canonical release history; the README links here instead of duplicating old patch notes.
+- The Tampermonkey userscript's "Reset all data" now deletes only the extension's own GM storage keys — the `vc-site:`, `vc-normalizer:`, `vc-debug:`, and `vc-excluded:` prefixes plus an allowlisted set of exact keys — instead of every GM key on the domain, which could destroy other userscripts' data.
 
 ## V7.1 — Opt-in true-peak AudioWorklet limiter (October 2026)
 

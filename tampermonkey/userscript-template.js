@@ -1801,7 +1801,18 @@
             }
             var n = 0;
             try {
-                gmKeys().forEach(function (k) { store.del(k); n++; });
+                // Reset-all deletes only this extension's own GM keys — prefixes
+                // vc-site:/vc-normalizer:/vc-debug:/vc-excluded: plus the exact
+                // non-prefixed keys below. Other userscripts' GM data on this
+                // domain is never touched.
+                gmKeys().forEach(function (k) {
+                    if (k.indexOf(SITE_PREFIX) === 0 || k.indexOf(NORMALIZER_PREFIX) === 0 ||
+                        k.indexOf(DEBUG_PREFIX) === 0 || k.indexOf('vc-excluded:') === 0 ||
+                        k === LISTS_KEY || k === 'vc-normalizer-config' || k === NORMALIZER_DEFAULT_KEY ||
+                        k === DEBUG_DEFAULTS_KEY || k === 'vc-btn-pos' || k === 'vc-first-run') {
+                        store.del(k); n++;
+                    }
+                });
             } catch (e) {}
             // live state back to fresh-install values
             remembered = false;
