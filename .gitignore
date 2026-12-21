@@ -3,3 +3,8 @@ node_modules/
 .npm-cache/
 *.crx
 *.xpi
+
+# Local agent/process artifacts - not for distribution
+GOAL-STATE.md
+review/
+.ptc-*
