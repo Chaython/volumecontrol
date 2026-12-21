@@ -9,6 +9,7 @@
 - Pin workflow actions to commit SHAs, scope write permissions to release jobs, and add release environments that can be configured with reviewer/branch protections.
 - Make this file the canonical release history; the README links here instead of duplicating old patch notes.
 - The Tampermonkey userscript's "Reset all data" now deletes only the extension's own GM storage keys — the `vc-site:`, `vc-normalizer:`, `vc-debug:`, and `vc-excluded:` prefixes plus an allowlisted set of exact keys — instead of every GM key on the domain, which could destroy other userscripts' data.
+- Added a CI gate (scripts/validate-built-manifest.mjs) that validates each built Chrome and Firefox manifest carries a schema-valid background section for its target browser (chrome: service_worker only; firefox: non-empty scripts array), with a built-in self-test, catching an invalid background declaration before it can ship.
 
 ## V7.1 — Opt-in true-peak AudioWorklet limiter (October 2026)
 

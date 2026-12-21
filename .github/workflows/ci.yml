@@ -126,6 +126,16 @@ jobs:
               }
           }
 
+      - name: Validate built extension manifests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # Gate: built manifests must carry a schema-valid background section
+          # for their target browser (chrome: service_worker only, no scripts;
+          # firefox: non-empty scripts array, no service_worker).
+          node scripts/validate-built-manifest.mjs dist/smoke/chrome/manifest.json chrome
+          node scripts/validate-built-manifest.mjs dist/smoke/firefox/manifest.json firefox
+
       - name: Smoke extracted Chromium hook
         env:
           REQUIRE_BROWSER_SMOKE: "1"
