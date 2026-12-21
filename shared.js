@@ -3,12 +3,26 @@
     const MIN_DB = -32;
     const MAX_DB = 32;
     const SUPPORTED_PROTOCOLS = new Set(['http:', 'https:', 'file:']);
+    // Public suffixes that must never become a bare, "www.X"-canonicalized,
+    // or wildcard entry on their own: "www.github.io" canonicalizes to
+    // "github.io", and a bare "github.io" entry would then silently match
+    // EVERY site hosted under the suffix (the issue #69 class of bug).
+    // MULTI-LABEL ONLY — single-label hosts like "dev", "app", or
+    // "localhost" are legitimate intranet hostnames and stay blockable.
+    // A user who truly wants an entire platform silenced can list concrete
+    // hosts instead ("owner.github.io").
     const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
-        'app', 'biz', 'co', 'com', 'dev', 'edu', 'gov', 'info', 'int', 'io',
-        'mil', 'name', 'net', 'org', 'tv', 'uk', 'xyz',
-        'ac.uk', 'co.in', 'co.jp', 'co.kr', 'co.nz', 'co.uk', 'com.au', 'com.br',
-        'com.cn', 'com.hk', 'com.mx', 'com.sg', 'com.tr', 'com.tw', 'edu.au',
-        'gov.au', 'gov.uk', 'net.au', 'net.uk', 'org.au', 'org.uk', 'github.io'
+        // ccTLD second-level suffixes
+        'ac.uk', 'co.in', 'co.jp', 'co.kr', 'co.nz', 'co.uk', 'co.za',
+        'com.au', 'com.br', 'com.cn', 'com.hk', 'com.mx', 'com.sg',
+        'com.tr', 'com.tw', 'edu.au', 'gov.au', 'gov.uk', 'net.au',
+        'net.uk', 'org.au', 'org.uk',
+        // static-hosting platforms (PSL entries)
+        'github.io', 'gitlab.io', 'bitbucket.io', 'sourceforge.io',
+        'pages.dev', 'vercel.app', 'netlify.app', 'web.app',
+        'workers.dev', 'herokuapp.com', 'firebaseapp.com', 'appspot.com',
+        'azurewebsites.net', 'azurestaticapps.net', 'cloudfront.net',
+        'glitch.me', 'repl.co'
     ]);
 
     function normalizeDb(value) {
@@ -318,11 +332,7 @@
         let pathMatches = true;
         if (saved.path) {
             if (saved.path.includes("*")) {
-                try {
-                    pathMatches = pathWildcardRegExp(saved.path).test(current.path);
-                } catch (e) {
-                    return false;
-                }
+                pathMatches = pathGlobMatches(saved.path, current.path);
             } else {
                 // A remembered path applies to that path and descendants.
                 pathMatches = current.path === saved.path || current.path.startsWith(saved.path + "/");
@@ -334,12 +344,7 @@
         // and therefore continue to ignore transient query parameters.
         if (!saved.query) return true;
         if (saved.query.includes("*")) {
-            const pattern = "^" + saved.query.split("*").map(escapeRegExp).join(".*") + "$";
-            try {
-                return new RegExp(pattern).test(current.query || "");
-            } catch (e) {
-                return false;
-            }
+            return globMatches(saved.query, current.query || "");
         }
         return (current.query || "") === saved.query;
     }
@@ -364,15 +369,51 @@
         "clips.twitch.tv"
     ];
 
-    function escapeRegExp(text) {
-        return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // ---- Linear-time wildcard matching ---------------------------------------
+    //
+    // Path and query wildcards used to compile to backtracking regexes
+    // (segments joined with ".*"). A page controls its own URL — an SPA can
+    // pushState an arbitrarily deep same-origin path — so a saved entry like
+    // "example.com/*/*/*/*/*x" turned every navigation into an exponential
+    // scan: ~2 s of main-thread stall per entry per match attempt at 160
+    // path segments (vs. flat ~0.05 ms before spanning wildcards shipped).
+    // This iterative glob match is greedy `*` matching with a single
+    // backtrack point — O(pattern * text) worst case, no exponential
+    // blowup. `*` matches any run INCLUDING "/", preserving the v6.14
+    // spanning semantics; the caller applies the trailing-"/*"
+    // includes-base rule.
+    function globMatches(pattern, text) {
+        let p = 0;
+        let t = 0;
+        let starP = -1;
+        let starT = 0;
+        while (t < text.length) {
+            if (p < pattern.length && pattern[p] === "*") {
+                starP = p;
+                starT = t;
+                p++;
+                continue;
+            }
+            if (p < pattern.length && pattern[p] === text[t]) {
+                p++;
+                t++;
+                continue;
+            }
+            if (starP === -1) return false;
+            starT++;
+            t = starT;
+            p = starP + 1;
+        }
+        while (p < pattern.length && pattern[p] === "*") p++;
+        return p === pattern.length;
     }
 
-    function pathWildcardRegExp(path) {
-        const includesBase = path.endsWith("/*");
-        const pattern = includesBase ? path.slice(0, -2) : path;
-        const body = pattern.split("*").map(escapeRegExp).join(".*");
-        return new RegExp("^" + body + (includesBase ? "(?:/.*)?" : "") + "$");
+    function pathGlobMatches(pattern, pathname) {
+        // A trailing "/*" matches the base path itself plus all descendants.
+        if (pattern.endsWith("/*")) {
+            if (globMatches(pattern.slice(0, -2), pathname)) return true;
+        }
+        return globMatches(pattern, pathname);
     }
 
     function splitBlocklistEntry(entry) {
@@ -428,7 +469,7 @@
         }
 
         try {
-            if (pathWildcardRegExp(parts.path).test(parsed.pathname)) return true;
+            if (pathGlobMatches(parts.path, parsed.pathname)) return true;
             // Older Twitch entries expected a channel segment before /clip/,
             // but current clip URLs use /clip/<id> directly.
             return parts.domain === "twitch.tv" && parts.path === "/*/clip/*" &&

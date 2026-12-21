@@ -30,8 +30,37 @@ for (const name of [...assets, 'manifest.json', 'ico.svg', 'chrome.png']) {
 copyFileSync(new URL('./fixtures/build-regression.js', import.meta.url), join(fixtureRoot, 'build-regression.js'));
 
 const powershell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
+
+// On Linux/macOS this suite drives build.ps1 through PowerShell Core, which
+// is installed at distro-specific paths that may not be on PATH (containers,
+// source-only checkouts). Give that failure a diagnosis instead of a bare
+// ENOENT, and honor an explicit override for unusual layouts.
+function resolvePwsh() {
+    const override = process.env.PWSH_PATH;
+    if (override) return override;
+    const probe = spawnSync(powershell, ['-NoProfile', '-Command', 'exit 0'], { encoding: 'utf8' });
+    if (probe.error && probe.error.code === 'ENOENT') {
+        const candidates = [
+            '/usr/bin/pwsh',
+            '/usr/local/bin/pwsh',
+            '/opt/microsoft/powershell/7/pwsh',
+            '/snap/bin/pwsh'
+        ].filter(existsSync);
+        const found = candidates[0];
+        if (!found) {
+            console.error(
+                'test-build.mjs needs PowerShell (pwsh) to run scripts/build.ps1 on this platform.\n' +
+                'Install PowerShell Core, or point PWSH_PATH at the executable.'
+            );
+        }
+        return found || powershell;
+    }
+    return powershell;
+}
+
+const pwsh = resolvePwsh();
 function runBuild(...args) {
-    return spawnSync(powershell, [
+    return spawnSync(pwsh, [
         '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(fixtureRoot, 'scripts/build.ps1'), ...args,
     ], { encoding: 'utf8' });
 }
@@ -47,7 +76,7 @@ function listZipEntries(zipPath) {
         `$archive = [System.IO.Compression.ZipFile]::OpenRead('${escaped}')`,
         'try { $archive.Entries | ForEach-Object { $_.FullName } } finally { $archive.Dispose() }'
     ].join('; ');
-    const result = spawnSync(powershell, ['-NoProfile', '-Command', command], { encoding: 'utf8' });
+    const result = spawnSync(pwsh, ['-NoProfile', '-Command', command], { encoding: 'utf8' });
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     return result.stdout.split(/\r?\n/).map(value => value.trim()).filter(Boolean).sort();

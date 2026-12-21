@@ -183,12 +183,22 @@
 
     // ---- site access lists (options.html "Blocked Sites"/"Allowed Sites") --
     var LISTS_KEY = 'vc-lists';
+    // Public suffixes that must never become a bare, "www.X"-canonicalized,
+    // or wildcard entry on their own: "www.github.io" canonicalizes to
+    // "github.io", and a bare "github.io" entry would then silently match
+    // EVERY site hosted under the suffix. MULTI-LABEL ONLY — single-label
+    // hosts like "dev" or "app" are legitimate intranet hostnames and stay
+    // blockable.
     var MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
-        'app', 'biz', 'co', 'com', 'dev', 'edu', 'gov', 'info', 'int', 'io',
-        'mil', 'name', 'net', 'org', 'tv', 'uk', 'xyz',
-        'ac.uk', 'co.in', 'co.jp', 'co.kr', 'co.nz', 'co.uk', 'com.au', 'com.br',
-        'com.cn', 'com.hk', 'com.mx', 'com.sg', 'com.tr', 'com.tw', 'edu.au',
-        'gov.au', 'gov.uk', 'net.au', 'net.uk', 'org.au', 'org.uk', 'github.io'
+        'ac.uk', 'co.in', 'co.jp', 'co.kr', 'co.nz', 'co.uk', 'co.za',
+        'com.au', 'com.br', 'com.cn', 'com.hk', 'com.mx', 'com.sg',
+        'com.tr', 'com.tw', 'edu.au', 'gov.au', 'gov.uk', 'net.au',
+        'net.uk', 'org.au', 'org.uk',
+        'github.io', 'gitlab.io', 'bitbucket.io', 'sourceforge.io',
+        'pages.dev', 'vercel.app', 'netlify.app', 'web.app',
+        'workers.dev', 'herokuapp.com', 'firebaseapp.com', 'appspot.com',
+        'azurewebsites.net', 'azurestaticapps.net', 'cloudfront.net',
+        'glitch.me', 'repl.co'
     ]);
     function loadLists() {
         var raw = store.get(LISTS_KEY, null);
@@ -258,20 +268,34 @@
         if (!domain) return null;
         return { domain: domain, port: port, path: path, query: query };
     }
-    function wildcardToRegExp(pattern, seg) {
-        // Query wildcard matching (path wildcards use wildcardPathToRegExp).
-        var body = pattern.split('*').map(function (part) {
-            return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        }).join(seg);
-        return new RegExp('^' + body + '$');
+    // Iterative greedy glob match — O(pattern * text) worst case, no
+    // exponential backtracking. Replaces the regex compiler: a page
+    // controls its own URL depth (an SPA can pushState hundreds of path
+    // segments), and multi-wildcard entries compiled to ".*"-joined
+    // regexes stalled the main thread for seconds on long paths.
+    // `*` matches any run, INCLUDING "/", preserving the spanning
+    // semantics; the caller applies the trailing-"/*" includes-base rule.
+    function globMatches(pattern, text) {
+        var p = 0, t = 0, starP = -1, starT = 0;
+        while (t < text.length) {
+            if (p < pattern.length && pattern.charAt(p) === '*') {
+                starP = p; starT = t; p++;
+                continue;
+            }
+            if (p < pattern.length && pattern.charAt(p) === text.charAt(t)) {
+                p++; t++;
+                continue;
+            }
+            if (starP === -1) return false;
+            starT++; t = starT; p = starP + 1;
+        }
+        while (p < pattern.length && pattern.charAt(p) === '*') p++;
+        return p === pattern.length;
     }
-    function wildcardPathToRegExp(pattern) {
-        var includesBase = pattern.endsWith('/*');
-        var source = includesBase ? pattern.slice(0, -2) : pattern;
-        var body = source.split('*').map(function (part) {
-            return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        }).join('.*');
-        return new RegExp('^' + body + (includesBase ? '(?:/.*)?' : '') + '$');
+    function pathGlobMatches(pattern, path) {
+        // A trailing "/*" matches the base path itself plus all descendants.
+        if (pattern.slice(-2) === '/*' && globMatches(pattern.slice(0, -2), path)) return true;
+        return globMatches(pattern, path);
     }
     // shared.js isUrlBlockedByEntry() + saved-entry query semantics: a bare
     // domain matches the host and its subdomains; a path scopes the entry
@@ -289,7 +313,7 @@
         if (parts.path) {
             try {
                 if (parts.path.indexOf('*') !== -1) {
-                    if (!wildcardPathToRegExp(parts.path).test(path)) {
+                    if (!pathGlobMatches(parts.path, path)) {
                         // Current Twitch clip pages use /clip/<id>; this also
                         // preserves the intent of the legacy channel/clip pattern.
                         if (!(parts.domain === 'twitch.tv' && parts.path === '/*/clip/*' &&
@@ -304,7 +328,7 @@
             var q = parsed.search ? parsed.search.slice(1) : '';
             try {
                 if (parts.query.indexOf('*') !== -1) {
-                    if (!wildcardToRegExp(parts.query, '.*').test(q)) return false;
+                    if (!globMatches(parts.query, q)) return false;
                 } else if (q !== parts.query) return false;
             } catch (e) { return false; }
         }
@@ -429,7 +453,7 @@
         if (saved.path) {
             try {
                 if (saved.path.indexOf('*') !== -1) {
-                    if (!wildcardPathToRegExp(saved.path).test(current.path)) return false;
+                    if (!pathGlobMatches(saved.path, current.path)) return false;
                 } else if (current.path !== saved.path && !current.path.startsWith(saved.path + '/')) {
                     return false;
                 }
@@ -438,7 +462,7 @@
         if (!saved.query) return true;
         try {
             if (saved.query.indexOf('*') !== -1) {
-                return wildcardToRegExp(saved.query, '.*').test(current.query || '');
+                return globMatches(saved.query, current.query || '');
             }
             return (current.query || '') === saved.query;
         } catch (e) { return false; }

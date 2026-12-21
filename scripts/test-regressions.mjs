@@ -1,0 +1,295 @@
+// Regression tests for the audit follow-up fixes (Round 3):
+//   1. Linear-time glob matching (was: exponential backtracking regex)
+//   2. Multi-label-only public-suffix policy (gitlab.io/vercel.app/co.za
+//      rejected; intranet single-label hosts like "dev" blockable again)
+//   3. hasAudioActivity counts contexts (was: dead graphs.size clause)
+//   4. Live handshake: cs.js sends handshake:true, hook answers hookReady
+//   5. Session-random managed-media attribute name (no static fingerprint)
+//   6. Double-injection guard via non-enumerable Symbol on window
+// Tests 1-3 run shared.js functionally in a VM; 4-6 run the real
+// page-audio-hook.js in a sandboxed page world. No source-text-only
+// assertions for behavior that can be executed.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { join, dirname } from 'node:path';
+import vm from 'node:vm';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const sharedSource = readFileSync(join(root, 'shared.js'), 'utf8');
+const hookSource = readFileSync(join(root, 'page-audio-hook.js'), 'utf8');
+const csSource = readFileSync(join(root, 'cs.js'), 'utf8');
+const templateSource = readFileSync(join(root, 'tampermonkey/userscript-template.js'), 'utf8');
+const BRIDGE_SOURCE = 'volume-control-extension';
+const BRIDGE_TARGET = 'volume-control-page-audio';
+
+function loadShared() {
+    const sandbox = { console, URL, crypto: { getRandomValues: (a) => a } };
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(sharedSource, sandbox, { filename: 'shared.js' });
+    return sandbox.globalThis.VolumeControlShared;
+}
+
+// ---- 1. Glob matching: correctness (spanning semantics preserved) --------
+
+test('path wildcards keep the legacy Twitch clip semantics', () => {
+    const s = loadShared();
+    assert.equal(s.isUrlBlockedByEntry('https://www.twitch.tv/clip/SomeClipId', 'www.twitch.tv/*/clip/*'), true);
+    assert.equal(s.isUrlBlockedByEntry('https://www.twitch.tv/somechannel/clip/SomeClipId', 'www.twitch.tv/*/clip/*'), true);
+    assert.equal(s.isUrlBlockedByEntry('https://www.twitch.tv/', 'www.twitch.tv/*/clip/*'), false);
+    assert.equal(s.isUrlBlockedByEntry('https://www.twitch.tv/clip/SomeClipId', 'twitch.tv/*/clip/*'), true);
+    // Bare-domain entries intentionally match host + subdomains (only
+    // public-suffix hosts are special-cased by the host matcher).
+    assert.equal(s.isUrlBlockedByEntry('https://www.twitch.tv/somedir/', 'www.twitch.tv/'), true);
+});
+
+test('mid-path wildcards span segments; near-misses do not match', () => {
+    const s = loadShared();
+    assert.equal(s.isUrlBlockedByEntry('https://example.com/a/a/a/a/a/x', 'example.com/*/*/*/*/*x'), true);
+    assert.equal(s.isUrlBlockedByEntry('https://example.com/a/a/a/x', 'example.com/*/*/*/*/*x'), false);
+    // "*" spans "/" but must not merge into neighboring literals
+    assert.equal(s.isUrlBlockedByEntry('https://example.com/videosabc', 'example.com/videos/*'), false);
+    assert.equal(s.isUrlBlockedByEntry('https://example.com/videos/x/y', 'example.com/videos/*'), true);
+    // Trailing "/*" includes the base path itself
+    assert.equal(s.isUrlBlockedByEntry('https://example.com/videos', 'example.com/videos/*'), true);
+    // Path matching stays case-sensitive (as the old anchored regex was)
+    assert.equal(s.isUrlBlockedByEntry('https://example.com/Videos', 'example.com/videos/*'), false);
+    // Plain paths apply to the path and its descendants
+    assert.equal(s.isUrlBlockedByEntry('https://example.com/clips/deep/page', 'example.com/clips'), true);
+    assert.equal(s.isUrlBlockedByEntry('https://example.com/clip', 'example.com/clips'), false);
+});
+
+test('remembered entries match the same wildcard semantics incl. queries', () => {
+    const s = loadShared();
+    assert.equal(s.isUrlRememberedByEntry('https://example.com/a/a/a/a/a/x', 'example.com/*/*/*/*/*x'), true);
+    assert.equal(s.isUrlRememberedByEntry('https://example.com/watch?v=123', 'example.com/watch?v=*'), true);
+    assert.equal(s.isUrlRememberedByEntry('https://example.com/watch?v=123', 'example.com/watch?mode=*'), false);
+    // Legacy wildcard entry with a wildcard query must still match
+    assert.equal(s.isUrlRememberedByEntry('https://example.com/watch?v=1&t=2', 'example.com/watch?v=*'), true);
+});
+
+// ---- 2. Glob matching: performance bounds (the N4 regression) ------------
+
+test('multi-wildcard entries match 160-segment paths in bounded time', () => {
+    const s = loadShared();
+    const deepPath = 'https://example.com/' + 'a/'.repeat(160);
+    const entry = 'example.com/*/*/*/*/*x';
+    const t0 = performance.now();
+    for (let i = 0; i < 20; i++) {
+        assert.equal(s.isUrlRememberedByEntry(deepPath, entry), false);
+        assert.equal(s.isUrlBlockedByEntry(deepPath, entry), false);
+    }
+    const elapsed = performance.now() - t0;
+    // The backtracking-regex matcher took ~2.2 s PER CALL at this depth
+    // (40+ s for this loop); the linear matcher finishes in milliseconds.
+    assert.ok(elapsed < 500, `40 deep-path matches took ${elapsed.toFixed(1)}ms (bound 500ms)`);
+});
+
+test('unmatched worst-case globs stay linear, not exponential', () => {
+    const s = loadShared();
+    const hostile = 'https://example.com/' + 'a/'.repeat(200) + 'zzzz';
+    const pattern = 'example.com/*a*a*a*a*a*a*a*b';
+    const t0 = performance.now();
+    for (let i = 0; i < 20; i++) {
+        assert.equal(s.isUrlRememberedByEntry(hostile, pattern), false);
+    }
+    const elapsed = performance.now() - t0;
+    assert.ok(elapsed < 500, `20 worst-case matches took ${elapsed.toFixed(1)}ms (bound 500ms)`);
+});
+
+test('two-wildcard legacy Twitch entries stay fast on deep paths', () => {
+    const s = loadShared();
+    const deep = 'https://twitch.tv/' + 'a/'.repeat(160);
+    const t0 = performance.now();
+    for (let i = 0; i < 20; i++) {
+        s.isUrlBlockedByEntry(deep, 'twitch.tv/*/clip/*');
+    }
+    assert.ok(performance.now() - t0 < 200);
+});
+
+// ---- 3. Public-suffix policy ----------------------------------------------
+
+test('known multi-label hosting suffixes are rejected as bare entries', () => {
+    const s = loadShared();
+    for (const suffix of ['github.io', 'gitlab.io', 'vercel.app', 'netlify.app',
+        'pages.dev', 'web.app', 'workers.dev', 'herokuapp.com', 'firebaseapp.com',
+        'appspot.com', 'azurewebsites.net', 'cloudfront.net', 'co.uk', 'co.za']) {
+        assert.equal(s.isPublicSuffixDomain(suffix), true, suffix);
+    }
+});
+
+test('single-label intranet hosts are blockable again (dev/app/localhost)', () => {
+    const s = loadShared();
+    for (const host of ['dev', 'app', 'info', 'localhost', 'com', 'tv']) {
+        assert.equal(s.isPublicSuffixDomain(host), false, host);
+    }
+    assert.equal(s.isUrlBlockedByEntry('http://dev/', 'dev'), true);
+    assert.equal(s.isUrlBlockedByEntry('http://dev:8080/app', 'dev:8080'), true);
+    assert.equal(s.isUrlBlockedByEntry('https://other.example/', 'dev'), false);
+});
+
+test('"www.<suffix>" entries can no longer swallow every project subdomain', () => {
+    const s = loadShared();
+    // Round-2 audit D2 pattern: the www-strip canonicalized these into
+    // bare-suffix entries that matched every hosted subdomain.
+    assert.equal(s.isUrlBlockedByEntry('https://foo.gitlab.io/', 'www.gitlab.io'), false);
+    assert.equal(s.isUrlBlockedByEntry('https://foo.vercel.app/', 'www.vercel.app'), false);
+    assert.equal(s.isUrlBlockedByEntry('https://foo.co.za/', 'www.co.za'), false);
+    assert.equal(s.isUrlBlockedByEntry('https://foo.github.io/', 'www.github.io'), false);
+    // Wildcards over a suffix are equally rejected by the host matcher.
+    assert.equal(s.isUrlBlockedByEntry('https://a.github.io/', '*.github.io'), false);
+    // ...while concrete hosts under a suffix remain blockable.
+    assert.equal(s.isUrlBlockedByEntry('https://owner.github.io/page', 'owner.github.io'), true);
+});
+
+// ---- 4/5. Hook: double-injection guard + live handshake (functional) ------
+
+function createPageSandbox() {
+    const messageListeners = [];
+    const posted = [];
+    const win = {
+        AudioNode: { prototype: { connect: function connect() {}, disconnect: function disconnect() {} } },
+        AudioContext: { prototype: { createMediaElementSource: function createMediaElementSource() {} } },
+        history: { pushState: function pushState() {}, replaceState: function replaceState() {} },
+        location: { href: 'https://example.com/watch' },
+        navigator: { userAgent: 'regression-test' },
+        addEventListener(type, handler) { if (type === 'message') messageListeners.push(handler); },
+        removeEventListener() {},
+        postMessage(msg) { posted.push(msg); }
+    };
+    const documentStub = {
+        documentElement: null,
+        addEventListener() {},
+        removeEventListener() {},
+        createElement() { return { style: {}, dataset: {}, setAttribute() {}, appendChild() {} }; }
+    };
+    const sandbox = {
+        window: win,
+        document: documentStub,
+        MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } },
+        console: { log() {}, warn() {}, error() {} },
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+        setInterval: () => 0,
+        clearInterval: () => {},
+        Date,
+        URL,
+        crypto: { getRandomValues: (a) => a }
+    };
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    return { sandbox, win, messageListeners, posted };
+}
+
+function setStateEvent(win, overrides = {}) {
+    return {
+        source: win,
+        data: {
+            source: BRIDGE_SOURCE,
+            target: BRIDGE_TARGET,
+            token: 't'.repeat(32),
+            command: 'setState',
+            version: 3,
+            dB: 0,
+            enabled: true,
+            mono: false,
+            muted: false,
+            ...overrides
+        }
+    };
+}
+
+test('hook executes in a page sandbox, installs once, and is guarded on re-execution', () => {
+    const { sandbox, win, messageListeners } = createPageSandbox();
+    vm.runInContext(hookSource, sandbox, { filename: 'page-audio-hook.js' });
+    assert.equal(messageListeners.length, 1, 'hook registers exactly one message listener');
+
+    const INSTALL_GUARD = Symbol.for('vc-page-audio-hook');
+    assert.equal(win[INSTALL_GUARD], true, 'non-enumerable install guard is set');
+
+    // Guard must be invisible to the cheap fingerprint scans a page would
+    // realistically use: no enumerable own keys, no guessable string name.
+    assert.deepEqual(Object.keys(win).filter(k => k.startsWith('vc')), []);
+    assert.deepEqual(Object.getOwnPropertyNames(win).filter(k => k.startsWith('vc')), []);
+
+    const connectBefore = win.AudioNode.prototype.connect;
+    const listenerCountBefore = messageListeners.length;
+    vm.runInContext(hookSource, sandbox, { filename: 'page-audio-hook.js' });
+    assert.equal(win.AudioNode.prototype.connect, connectBefore,
+        'second injection must not re-patch AudioNode.prototype.connect');
+    assert.equal(messageListeners.length, listenerCountBefore,
+        'second injection must not register another bridge listener');
+});
+
+test('handshake flow: setState with handshake:true answers hookReady exactly once', () => {
+    const { sandbox, win, messageListeners, posted } = createPageSandbox();
+    vm.runInContext(hookSource, sandbox, { filename: 'page-audio-hook.js' });
+    const handleBridgeMessage = messageListeners[0];
+
+    handleBridgeMessage(setStateEvent(win, { handshake: true, managedAttrName: 'vcManagedTest1' }));
+    const ready = posted.filter(m => m.command === 'hookReady');
+    assert.equal(ready.length, 1, 'hook answers the handshake with hookReady');
+    assert.equal(ready[0].source, BRIDGE_TARGET, 'hookReady is addressed back to the content script');
+    assert.equal(ready[0].target, BRIDGE_SOURCE, 'hookReady carries the extension bridge source');
+    assert.equal(typeof ready[0].token, 'string', 'hookReady carries the bridge token');
+
+    // hookReadyAnnounced must keep the announcement one-time.
+    handleBridgeMessage(setStateEvent(win, { handshake: true }));
+    assert.equal(posted.filter(m => m.command === 'hookReady').length, 1,
+        'a second handshake does not re-announce hookReady');
+
+    // Messages from another realm/page spoofing are rejected.
+    const spoofed = setStateEvent(win);
+    spoofed.source = {};
+    handleBridgeMessage(spoofed);
+    assert.equal(posted.filter(m => m.command === 'requestState').length, 0,
+        'cross-realm spoofed messages are ignored');
+});
+
+test('hook adopts the session-random managed attribute name from setState', () => {
+    const { sandbox, win, messageListeners } = createPageSandbox();
+    vm.runInContext(hookSource, sandbox, { filename: 'page-audio-hook.js' });
+    const handleBridgeMessage = messageListeners[0];
+
+    // No crash, no marking before the name arrives.
+    handleBridgeMessage(setStateEvent(win, { handshake: true }));
+    handleBridgeMessage(setStateEvent(win, { handshake: true, managedAttrName: 'not a name!' }));
+    handleBridgeMessage(setStateEvent(win, { handshake: true, managedAttrName: 'vcManagedOk123' }));
+    // The name itself must not leak into any world-visible global.
+    assert.deepEqual(Object.getOwnPropertyNames(win).filter(k => k.startsWith('vcManaged')), []);
+});
+
+// ---- 6. Source-level invariants (internal one-liners that cannot be ------
+//      executed without a full browser; the functional tests above cover
+//      everything reachable from the sandbox)
+
+test('hook internals: contexts counted, dead clause gone, no static managed attr', () => {
+    assert.doesNotMatch(hookSource, /graphs\.size/, 'WeakMap.size clause must be gone');
+    assert.match(hookSource, /contexts\.size > 0/, 'live context count drives hasAudioActivity');
+    assert.doesNotMatch(hookSource, /vcPageAudioManaged/, 'static managed attribute fingerprint removed');
+    assert.doesNotMatch(hookSource, /MEDIA_MANAGED_ATTR/, 'old constant removed');
+    assert.match(hookSource, /markMediaElementManaged/, 'managed marking goes through the randomized name');
+});
+
+test('cs.js/hook wire shape: handshake, managedAttrName, hookReady handler agree', () => {
+    assert.match(csSource, /handshake: true/, 'content script sends the handshake');
+    assert.match(csSource, /managedAttrName: PAGE_AUDIO_MANAGED_ATTR/, 'content script announces the attr name');
+    assert.match(csSource, /"vcManaged" \+/, 'managed attribute name is session-random');
+    assert.match(csSource, /data\.command === "hookReady"/, 'content script consumes hookReady');
+    // Field-name consistency across the bridge (a rename on one side only
+    // would silently break the race check).
+    assert.match(hookSource, /data\.managedAttrName/);
+    assert.match(csSource, /managedAttrName/);
+});
+
+test('userscript template ships the same linear matcher and suffix policy', () => {
+    assert.doesNotMatch(templateSource, /wildcardPathToRegExp|wildcardToRegExp/);
+    assert.match(templateSource, /function globMatches/);
+    assert.doesNotMatch(templateSource, /'app', 'biz', 'co', 'com'/, 'single-label TLD list removed');
+    for (const suffix of ['gitlab.io', 'vercel.app', 'co.za']) {
+        assert.match(templateSource, new RegExp(`'${suffix.replace('.', '\\.')}'`), suffix);
+    }
+});

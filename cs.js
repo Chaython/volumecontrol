@@ -19,7 +19,21 @@ const {
 const sharedExtractRootDomain = globalThis.VolumeControlShared.extractRootDomain;
 const PAGE_BRIDGE_SOURCE = "volume-control-extension";
 const PAGE_BRIDGE_TARGET = "volume-control-page-audio";
-const PAGE_AUDIO_MANAGED_ATTR = "vcPageAudioManaged";
+// Session-random dataset key for the cross-world "this media element is
+// hook-managed" signal (sent to the MAIN-world hook via the bridge's
+// managedAttrName field). A static attribute name would let any page
+// fingerprint the extension by inspecting the dataset of its own media
+// elements; a per-document random name defeats that scan while keeping
+// the isolated-world race check (isPageAudioManaged) functional.
+const PAGE_AUDIO_MANAGED_ATTR = (() => {
+    try {
+        const bytes = new Uint32Array(2);
+        crypto.getRandomValues(bytes);
+        return "vcManaged" + Array.from(bytes, value => value.toString(36)).join("");
+    } catch (e) {
+        return "vcManaged" + Date.now().toString(36) + Math.random().toString(36).slice(2);
+    }
+})();
 // Per-document capability token. MAIN-world bridge messages must carry this
 // unpredictable token; ordinary page scripts no longer get to spoof setState,
 // heartbeat, navigation, or restriction messages just by knowing our strings.
@@ -1016,6 +1030,14 @@ function syncPageAudioHook() {
             token: PAGE_BRIDGE_TOKEN,
             command: "setState",
             version: BRIDGE_VERSION,
+            // Handshake: the hook answers with "hookReady" once, confirming
+            // that MAIN-world injection really succeeded (it may otherwise
+            // be silently swallowed by a site's CSP). The hook's
+            // hookReadyAnnounced flag keeps this a one-time announcement.
+            handshake: true,
+            // Session-random dataset key the hook uses to mark media
+            // elements it manages; see PAGE_AUDIO_MANAGED_ATTR above.
+            managedAttrName: PAGE_AUDIO_MANAGED_ATTR,
             ...currentState
         }, "*");
         pageHookActivated = true;
@@ -2449,6 +2471,15 @@ window.addEventListener("message", (event) => {
     }
 
     if (data.command === "pageActivity") {
+        ensurePageBridgeHeartbeat();
+        return;
+    }
+
+    if (data.command === "hookReady") {
+        // The MAIN-world hook answered our handshake: injection definitively
+        // succeeded (a CSP-blocked fallback script would never announce).
+        // Start the keepalive heartbeat and remember it for diagnostics.
+        tc.vars.pageHookReady = true;
         ensurePageBridgeHeartbeat();
         return;
     }

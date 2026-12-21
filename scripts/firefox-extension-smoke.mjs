@@ -28,6 +28,19 @@ const work = mkdtempSync(join(tmpdir(), 'volume-control-installed-firefox-'));
 let server = null;
 let child = null;
 
+// Terminate the whole npx → web-ext → Firefox tree. On POSIX this needs the
+// process group (see the detached:true spawn below); on Windows, taskkill /T.
+function killProcessTree() {
+    if (!child || !child.pid) return;
+    if (process.platform === 'win32') {
+        try { spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); } catch (e) {}
+        return;
+    }
+    try { process.kill(-child.pid, 'SIGTERM'); } catch (e) {
+        try { child.kill('SIGTERM'); } catch (e2) {}
+    }
+}
+
 try {
     let resolveResult;
     let rejectResult;
@@ -95,10 +108,17 @@ try {
     ];
 
     let stderr = '';
+    // detached:true on POSIX makes npx a process-group leader, so the group
+    // kill in killProcessTree() reaches web-ext and Firefox too. A bare
+    // child.kill() would only signal the npx wrapper: web-ext and Firefox
+    // survive as orphans, Firefox keeps a keep-alive connection to the
+    // result server, and server.close() never fires (the smoke hangs after
+    // PASSING — observed on Linux CI containers).
     child = spawn('npx', webExtArgs, {
         shell: isWindows,
         cwd: isWindows ? extensionRoot : undefined,
         windowsHide: true,
+        detached: !isWindows,
         // web-ext 10.7 has no --headless option. Firefox itself honors this
         // environment variable when launched by web-ext on CI runners.
         env: { ...process.env, MOZ_HEADLESS: '1' },
@@ -129,19 +149,43 @@ try {
     console.log(`Firefox temporary-addon smoke passed via web-ext ${WEB_EXT_VERSION}: packaged MAIN and isolated content scripts both loaded.`);
 } finally {
     if (child && child.exitCode === null) {
-        if (process.platform === 'win32' && child.pid) {
-            try { spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); } catch (e) {}
-        } else {
-            try { child.kill('SIGTERM'); } catch (e) {}
-        }
+        killProcessTree();
         await Promise.race([
             new Promise(resolvePromise => child.once('exit', resolvePromise)),
             new Promise(resolvePromise => setTimeout(resolvePromise, 4000))
         ]);
+        // Firefox on some Linux setups ignores SIGTERM (or a wrapper race
+        // re-parents it). Escalate so the smoke can never hang in cleanup
+        // after a PASS — the failure mode observed on CI containers.
+        if (child.exitCode === null) {
+            if (process.platform === 'win32') {
+                if (child.pid) {
+                    try { spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); } catch (e) {}
+                }
+            } else if (child.pid) {
+                try { process.kill(-child.pid, 'SIGKILL'); } catch (e) {
+                    try { child.kill('SIGKILL'); } catch (e2) {}
+                }
+            }
+            await Promise.race([
+                new Promise(resolvePromise => child.once('exit', resolvePromise)),
+                new Promise(resolvePromise => setTimeout(resolvePromise, 2000))
+            ]);
+        }
     }
     if (server) {
+        // Firefox's keep-alive connection can keep server.close()'s callback
+        // pending forever. closeAllConnections() (Node 18.2+) drops idle
+        // sockets so the close completes even if a browser process survived
+        // the kill escalation above; the race bounds the worst case anyway.
         await new Promise(resolvePromise => {
-            try { server.close(() => resolvePromise()); } catch (e) { resolvePromise(); }
+            try {
+                const forced = setTimeout(() => {
+                    try { server.closeAllConnections?.(); } catch (e) {}
+                    resolvePromise();
+                }, 2000);
+                server.close(() => { clearTimeout(forced); resolvePromise(); });
+            } catch (e) { resolvePromise(); }
         });
     }
     rmSync(work, { recursive: true, force: true });

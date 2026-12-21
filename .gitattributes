@@ -1,0 +1,14 @@
+# Deterministic line endings across platforms.
+#
+# This repository is developed and CI-tested on Windows (build.ps1,
+# windows-latest runners) and packaged on Linux containers; every text file
+# is stored and compared with LF endings. The userscript/extension build
+# pipeline and the regression suite compare generated artifacts
+# byte-for-byte (test-build.mjs, test-userscript.mjs), so a CRLF checkout
+# under core.autocrlf=true would produce artifacts that differ from the
+# committed canonical ones and fail those tests.
+#
+# git diff/apply normalize symmetrically under autocrlf, so LF patches
+# (like the audit round patches) apply cleanly either way; this file
+# removes the ambiguity entirely.
+* text=auto eol=lf

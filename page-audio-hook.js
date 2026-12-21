@@ -1,7 +1,18 @@
 (() => {
+    // Double-injection guard. Duplicate execution (userscript CSP-fallback
+    // race, extension + userscript together) would patch the audio
+    // prototypes a second time and apply volume twice. A Symbol key is
+    // invisible to Object.keys/for-in and carries no predictable string
+    // name, so a page cannot fingerprint it by probing common property
+    // names — unlike the data-attribute marker this replaces.
+    const INSTALL_GUARD = Symbol.for("vc-page-audio-hook");
+    try {
+        if (window[INSTALL_GUARD]) return;
+        Object.defineProperty(window, INSTALL_GUARD, { value: true });
+    } catch (e) { /* frozen realm: fall through and install once */ }
+
     const BRIDGE_SOURCE = "volume-control-extension";
     const BRIDGE_TARGET = "volume-control-page-audio";
-    const MEDIA_MANAGED_ATTR = "vcPageAudioManaged";
     const MIN_DB = -32;
     const MAX_DB = 32;
     const BRIDGE_VERSION = 3;
@@ -31,6 +42,11 @@
 
     let lastHeartbeat = Date.now();
     let bridgeToken = null;
+    // Dataset key used to mark media elements this hook manages. Delivered
+    // by the content script with setState (managedAttrName) and randomized
+    // per document there, so pages cannot fingerprint us via a static
+    // attribute name. Until it arrives, no mark is written.
+    let managedAttrName = null;
     let pageActivityAnnounced = false;
     let hookReadyAnnounced = false;
     let hooksInstalled = false;
@@ -2177,11 +2193,7 @@
     function registerMediaElement(element, options = {}) {
         if (!isMediaElement(element)) return element;
 
-        try {
-            if (element.dataset) element.dataset[MEDIA_MANAGED_ATTR] = "true";
-        } catch (e) {
-            log(`media marker failed: ${e && e.message}`);
-        }
+        markMediaElementManaged(element);
 
         mediaElements.add(element);
         if (state.extensionActive && state.enabled) {
@@ -2319,6 +2331,23 @@
         }
         applyMediaElementState(element, options);
         return element;
+    }
+
+    // Mark a media element as hook-managed so the isolated world's race
+    // check (cs.js isPageAudioManaged) can see the claim. The attribute
+    // name is session-random and comes from the content script, so pages
+    // cannot fingerprint the extension by scanning for a known attribute.
+    // The managedAttrName read lives inside the try so a sandboxed slice
+    // without the surrounding closure degrades to a logged no-op.
+    function markMediaElementManaged(element) {
+        try {
+            if (!managedAttrName || !element || !element.dataset) return;
+            if (element.dataset[managedAttrName] !== "true") {
+                element.dataset[managedAttrName] = "true";
+            }
+        } catch (e) {
+            log(`media marker failed: ${e && e.message}`);
+        }
     }
 
     function scanMediaElements(root) {
@@ -2697,7 +2726,10 @@
     }
 
     function hasAudioActivity() {
-        return mediaElements.size > 0 || destinationConnections.size > 0 || graphs.size > 0;
+        // contexts (a Set of live AudioContext refs) tracks the same thing
+        // graphs does but is actually countable — graphs is a WeakMap with
+        // no .size, so the old clause was permanently false.
+        return mediaElements.size > 0 || destinationConnections.size > 0 || contexts.size > 0;
     }
 
     function patchSpaNavigation() {
@@ -2874,6 +2906,17 @@
             (data.normalizerEnabled !== undefined && typeof data.normalizerEnabled !== "boolean")) {
             log("Ignoring malformed bridge control state");
             return;
+        }
+
+        // Adopt the session-random managed-media attribute name. Elements
+        // registered before this first sync are marked retroactively so
+        // the isolated-world race check sees their claims immediately.
+        if (!managedAttrName && typeof data.managedAttrName === "string" &&
+            /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(data.managedAttrName)) {
+            managedAttrName = data.managedAttrName;
+            for (const element of Array.from(mediaElements)) {
+                markMediaElementManaged(element);
+            }
         }
 
         if (data.handshake === true && !hookReadyAnnounced) {

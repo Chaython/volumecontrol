@@ -352,7 +352,7 @@ try {
                     'const p=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,"volume");' +
                     'return {site:m.volume,muted:m.muted,' +
                     'paused:m.paused,ready:m.readyState,time:m.currentTime,' +
-                    'managed:m.dataset.vcPageAudioManaged||null}})()';
+                    'managed:Object.keys(m.dataset).find(k=>k.startsWith("vcManaged"))||null}})()';
                 const closeTo = (a,b) => Number.isFinite(a) && Math.abs(a-b) < 0.015;
                 const nativeSnapshot = async () => ({
                     ...(await cdp.evaluate(fixtureSession,nativeState)),

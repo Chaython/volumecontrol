@@ -55,7 +55,7 @@ test('Tampermonkey URL and access-list matching covers wildcard, port, and legac
   const context = {
     URL,
     HOST: 'www.example.com',
-    MULTI_LABEL_PUBLIC_SUFFIXES: new Set(['tv', 'io', 'co.uk', 'github.io'])
+    MULTI_LABEL_PUBLIC_SUFFIXES: new Set(['co.uk', 'github.io', 'gitlab.io', 'vercel.app'])
   };
   runInNewContext(template.slice(start, end), context);
 
