@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-20T14:40:39.817Z",
+  "generatedAt": "2026-12-21T17:59:33.784Z",
   "repository": "Chaython/volumecontrol",
   "firefox": {
     "status": "available",
     "addonName": {
       "en-CA": "Volume Control [Boost volume]"
     },
-    "averageDailyUsers": 83207,
-    "weeklyDownloads": 3219,
+    "averageDailyUsers": 82842,
+    "weeklyDownloads": 3249,
     "rating": 3.8349,
     "url": "https://addons.mozilla.org/en-US/firefox/addon/volume-control-boost-volume/"
   },
@@ -32,11 +32,6 @@
     "traffic": {
       "status": "available",
       "views": [
-        {
-          "timestamp": "2026-12-06T00:00:00Z",
-          "count": 9,
-          "uniques": 5
-        },
         {
           "timestamp": "2026-12-07T00:00:00Z",
           "count": 3,
@@ -101,16 +96,16 @@
           "timestamp": "2026-12-19T00:00:00Z",
           "count": 7,
           "uniques": 3
+        },
+        {
+          "timestamp": "2026-12-20T00:00:00Z",
+          "count": 7,
+          "uniques": 7
         }
       ],
-      "totalViews": 115,
-      "uniqueVisitors": 74,
+      "totalViews": 113,
+      "uniqueVisitors": 75,
       "clones": [
-        {
-          "timestamp": "2026-12-06T00:00:00Z",
-          "count": 26,
-          "uniques": 17
-        },
         {
           "timestamp": "2026-12-07T00:00:00Z",
           "count": 15,
@@ -175,15 +170,20 @@
           "timestamp": "2026-12-19T00:00:00Z",
           "count": 25,
           "uniques": 17
+        },
+        {
+          "timestamp": "2026-12-20T00:00:00Z",
+          "count": 50,
+          "uniques": 23
         }
       ],
-      "totalClones": 503,
-      "uniqueCloners": 236,
+      "totalClones": 527,
+      "uniqueCloners": 242,
       "referrers": [
         {
           "referrer": "Google",
-          "count": 17,
-          "uniques": 14
+          "count": 16,
+          "uniques": 13
         },
         {
           "referrer": "github.com",
@@ -191,18 +191,13 @@
           "uniques": 3
         },
         {
+          "referrer": "prod.outgoing.prod.webservices.mozgcp.net",
+          "count": 4,
+          "uniques": 3
+        },
+        {
           "referrer": "search.brave.com",
           "count": 3,
-          "uniques": 1
-        },
-        {
-          "referrer": "prod.outgoing.prod.webservices.mozgcp.net",
-          "count": 2,
-          "uniques": 2
-        },
-        {
-          "referrer": "addons.mozilla.org",
-          "count": 1,
           "uniques": 1
         }
       ],
