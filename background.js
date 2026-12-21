@@ -716,6 +716,11 @@ if (browserApi && browserApi.runtime && browserApi.runtime.onMessage) {
     browserApi.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!message) return false;
 
+        if (sender && sender.id && sender.id !== browserApi.runtime.id) {
+            sendResponse({ ok: false, reason: "unauthorized-sender" });
+            return false;
+        }
+
         if (message.command === "mutateSiteSettings") {
             mutateSiteSettings(message.mutation)
                 .then((result) => sendResponse(result))
