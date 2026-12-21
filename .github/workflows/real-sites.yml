@@ -25,6 +25,8 @@ on:
       - 'scripts/minify.mjs'
       - 'package.json'
       - 'package-lock.json'
+      - 'tampermonkey/**'
+      - 'scripts/build-userscript.mjs'
   pull_request:
     paths:
       - 'cs.js'
@@ -46,6 +48,8 @@ on:
       - 'scripts/minify.mjs'
       - 'package.json'
       - 'package-lock.json'
+      - 'tampermonkey/**'
+      - 'scripts/build-userscript.mjs'
 
 permissions:
   contents: read
