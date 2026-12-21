@@ -1312,7 +1312,9 @@ function applyState() {
             }
 
             if (el.dataset.vcHooked === "true") {
-                if (routeNeeded && isMediaPlaying(el)) reconnectIsolatedCapturedSource(el);
+                if (routeNeeded && isMediaPlaying(el)) {
+                    if (!reconnectIsolatedCapturedSource(el)) scheduleIsolatedCapturedSourceRetry(el);
+                }
                 if (routeNeeded && isMediaPlaying(el) && tc.vars.audioCtx && tc.vars.audioCtx.state === 'suspended') {
                     resumeAudioContext();
                 }

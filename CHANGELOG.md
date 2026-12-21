@@ -16,6 +16,7 @@
 - Access-list removal now normalizes the entry being removed exactly as additions normalize, so removing a site passed in a non-normalized variant (different case or trailing slash) still removes the stored entry instead of silently missing it; invalid input returns a clear error.
 - Hardened the content-script to page-script audio bridge against token hijacking: the page hook now adopts its shared token only via a valid handshake (setState + handshake flag + token), the bridge postMessage is narrowed from "*" to the document origin, and protection flags such as forceDrmCapture are honored only after authentication; added bridge-regression tests (a same-origin script's residual ability to observe the bridge is documented).
 - The Tampermonkey userscript now retries engine injection after a definitive dual failure (both inline and sandbox injection failed): a bounded, deferred retry (up to 3 attempts, triggered by a user gesture, a page visibility/focus change, or a backoff timer) re-runs bootEngine, relying on the engine's install guard so a retry can never install a second live engine.
+- The content script's applyState sweep now schedules the existing bounded reconnect retry when reconnecting an isolated captured source fails, so hooked media that drops after an AudioContext close or a transient connect failure is recovered instead of staying stranded until an unrelated event resyncs it.
 
 ## V7.1 — Opt-in true-peak AudioWorklet limiter (October 2026)
 
