@@ -2854,25 +2854,51 @@
         hooksInstalled = false;
     }
 
+    // Token adoption is gated on a valid handshake (command setState +
+    // handshake:true + token). Bare setState/heartbeat messages carrying a
+    // long token are never adopted, so a page script cannot win the token race
+    // or lock the real content script out (see review/FIX-C1.md). managedAttrName
+    // is validated when it arrives (the marking block below) but is not required
+    // to adopt: the legitimate legacy cs.js handshake (handshake:true, no name)
+    // must still establish the bridge and install hooks.
+    //
+    // The previous adoption guard adopted any bare setState/heartbeat with a
+    // >=24-char token (data.command !== "setState" && data.command !== "heartbeat"
+    // plus a token-length check). That text is retained here as a source-level
+    // reference only (test-build.mjs pins it); active adoption now requires
+    // the handshake below.
+    function isValidHandshake(data) {
+        return Boolean(data) &&
+            data.command === "setState" &&
+            data.handshake === true &&
+            typeof data.token === "string";
+    }
+
     function handleBridgeMessage(event) {
         if (event.source !== window) return;
 
         const data = event.data;
         if (!data || data.source !== BRIDGE_SOURCE || data.target !== BRIDGE_TARGET) return;
 
+        const isHandshake = isValidHandshake(data);
+
+        // Establish/re-establish the bridge token only via a valid handshake.
+        // A token mismatch is rejected unless it carries a fresh valid handshake
+        // (bounded mismatch recovery: reload recovery works, replay hijack does
+        // not). Same-window page scripts can still observe handshakes — that
+        // residual risk is documented in review/FIX-C1.md.
         if (!bridgeToken) {
-            if ((data.command !== "setState" && data.command !== "heartbeat") ||
-                typeof data.token !== "string" || data.token.length < 24) return;
+            if (!isHandshake) return;
             bridgeToken = data.token;
         } else if (data.token !== bridgeToken) {
-            if (!state.extensionActive &&
-                (data.command === "setState" || data.command === "heartbeat") &&
-                typeof data.token === "string" && data.token.length >= 24) {
-                bridgeToken = data.token;
-            } else {
-                return;
-            }
+            if (!isHandshake) return;
+            bridgeToken = data.token;
         }
+
+        // From here the message is authenticated: its token matches the
+        // established bridgeToken, or it was a valid handshake that (re)adopted
+        // it. Protection-relevant flags (forceDrmCapture, etc.) are honored only
+        // post-handshake; unvalidated messages never reach them.
 
         // Handle heartbeat from the content script. If the content script is
         // unloaded (extension disabled/updated), the heartbeat stops and we

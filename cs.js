@@ -1039,7 +1039,12 @@ function syncPageAudioHook() {
             // elements it manages; see PAGE_AUDIO_MANAGED_ATTR above.
             managedAttrName: PAGE_AUDIO_MANAGED_ATTR,
             ...currentState
-        }, "*");
+        }, location.origin);
+        // Narrow the cross-window target from "*" to the document origin so the
+        // bridge payload (token, managedAttrName, state) is not broadcast to
+        // every listening window. Same-window page scripts on the same origin
+        // can still observe it — that residual risk is documented in
+        // review/FIX-C1.md.
         pageHookActivated = true;
     } catch (e) {
         if (tc.settings.debugMode) log(`page audio sync failed: ${e.message}`, 3);

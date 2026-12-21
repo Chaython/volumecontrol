@@ -262,6 +262,68 @@ test('hook adopts the session-random managed attribute name from setState', () =
     assert.deepEqual(Object.getOwnPropertyNames(win).filter(k => k.startsWith('vcManaged')), []);
 });
 
+// ---- 7. C1 bridge-hardening: page scripts cannot forge cs messages -----
+
+test('C1: forged setState with a long token but no valid handshake is rejected', () => {
+    const { sandbox, win, messageListeners, posted } = createPageSandbox();
+    vm.runInContext(hookSource, sandbox, { filename: 'page-audio-hook.js' });
+    const handleBridgeMessage = messageListeners[0];
+
+    // Forged page-shaped setState: long (>=24 char) token, no handshake shape.
+    handleBridgeMessage(setStateEvent(win, {
+        token: 'x'.repeat(32),
+        dB: 10, enabled: true, mono: false, muted: false
+    }));
+    // The forged message did not adopt the token or lock the bridge: a fresh
+    // valid handshake still answers hookReady.
+    handleBridgeMessage(setStateEvent(win, {
+        handshake: true, managedAttrName: 'vcManagedRecover1', token: 'real-token-abcdef'
+    }));
+    const ready = posted.filter(m => m.command === 'hookReady');
+    assert.equal(ready.length, 1, 'valid handshake still answers hookReady after a forged message');
+});
+
+test('C1: forceDrmCapture from an unvalidated sender is ignored', () => {
+    const { sandbox, win, messageListeners, posted } = createPageSandbox();
+    vm.runInContext(hookSource, sandbox, { filename: 'page-audio-hook.js' });
+    const handleBridgeMessage = messageListeners[0];
+
+    handleBridgeMessage(setStateEvent(win, {
+        token: 'x'.repeat(32), forceDrmCapture: true,
+        dB: 0, enabled: true, mono: false, muted: false
+    }));
+    // Unvalidated: rejected, token not adopted, no lockout.
+    handleBridgeMessage(setStateEvent(win, {
+        handshake: true, managedAttrName: 'vcManagedRecover2', token: 'real-token-abcdef'
+    }));
+    const ready = posted.filter(m => m.command === 'hookReady');
+    assert.equal(ready.length, 1, 'valid handshake still answers after an unvalidated forceDrmCapture');
+});
+
+test('C1: legitimate handshake adopts and answers hookReady exactly once', () => {
+    const { sandbox, win, messageListeners, posted } = createPageSandbox();
+    vm.runInContext(hookSource, sandbox, { filename: 'page-audio-hook.js' });
+    const handleBridgeMessage = messageListeners[0];
+
+    handleBridgeMessage(setStateEvent(win, { handshake: true, managedAttrName: 'vcManagedLegit1' }));
+    const ready = posted.filter(m => m.command === 'hookReady');
+    assert.equal(ready.length, 1, 'legitimate handshake answers hookReady exactly once');
+    assert.equal(ready[0].token, 't'.repeat(32), 'hookReady carries the adopted bridge token');
+});
+
+test('C1: after an unvalidated message, a fresh valid handshake re-adopts (recovery)', () => {
+    const { sandbox, win, messageListeners, posted } = createPageSandbox();
+    vm.runInContext(hookSource, sandbox, { filename: 'page-audio-hook.js' });
+    const handleBridgeMessage = messageListeners[0];
+
+    // An unvalidated/mismatched message arrives first and must NOT be adopted
+    // (it has no valid handshake shape), so it cannot poison or lock the bridge.
+    handleBridgeMessage(setStateEvent(win, { token: 'token-b', dB: 5, enabled: true, mono: false, muted: false }));
+    // A fresh valid handshake with the real token must still adopt and answer hookReady.
+    handleBridgeMessage(setStateEvent(win, { handshake: true, managedAttrName: 'vcManagedRecover', token: 'token-a' }));
+    assert.equal(posted.filter(m => m.command === 'hookReady').length, 1, 'fresh valid handshake adopts after an unvalidated message');
+});
+
 // ---- 6. Source-level invariants (internal one-liners that cannot be ------
 //      executed without a full browser; the functional tests above cover
 //      everything reachable from the sandbox)
