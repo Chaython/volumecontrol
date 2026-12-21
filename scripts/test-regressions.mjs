@@ -442,3 +442,47 @@ test('hook internals: clearMediaKeys is patched and clears vcEmeKeysAttached', (
         'setMediaKeys must still set (not clear) the marker');
 });
 
+// ---- 10. M10 destinationConnections dead-context purge regression (source-level invariant) ----
+//
+// routeRecordedDestinationConnections and unrouteDestinationConnections run inside
+// the page-audio-hook IIFE and are not exported, and the Node VM sandbox has no
+// real AudioContext (no routing path, no context close), so the purge behavior
+// cannot be driven functionally here — pin it at source level instead, like the
+// M2 mediaRoutes / M9 clearMediaKeys tests (review/FIX-M2.md, review/FIX-M9.md).
+//
+// The closed-context purge must run BEFORE the graph lookup in both passes so a
+// stale entry (source/dest alive, context closed) is removed on the next route/
+// unroute pass instead of persisting up to the 30s sweep and keeping
+// hasAudioActivity() true. See review/FIX-M10.md.
+
+test('hook internals: route/unroute destination passes purge closed-context entries', () => {
+    const routeStart = hookSource.indexOf('function routeRecordedDestinationConnections');
+    const routeEnd = hookSource.indexOf('\n    function ', routeStart + 1);
+    assert.ok(routeStart !== -1 && routeEnd !== -1, 'routeRecordedDestinationConnections must exist');
+    const routeBody = hookSource.slice(routeStart, routeEnd);
+
+    // Purge precedes the ensureGraph lookup so a dead context is removed before
+    // any graph/node touch on it.
+    const purgeMarker = 'if (!entryContext || entryContext.state === "closed") {';
+    assert.ok(routeBody.includes(purgeMarker),
+        'route pass purges undefined/closed contexts');
+    const routePurge = routeBody.indexOf(purgeMarker);
+    const routeGraph = routeBody.indexOf('const graph = ensureGraph(entryContext);');
+    assert.ok(routePurge !== -1 && routeGraph !== -1 &&
+              routePurge < routeGraph,
+        'route pass purge must run before ensureGraph');
+
+    const unrouteStart = hookSource.indexOf('function unrouteDestinationConnections');
+    const unrouteEnd = hookSource.indexOf('\n    function ', unrouteStart + 1);
+    assert.ok(unrouteStart !== -1 && unrouteEnd !== -1, 'unrouteDestinationConnections must exist');
+    const unrouteBody = hookSource.slice(unrouteStart, unrouteEnd);
+
+    assert.ok(unrouteBody.includes(purgeMarker),
+        'unroute pass purges undefined/closed contexts');
+    const unroutePurge = unrouteBody.indexOf(purgeMarker);
+    const unrouteGraph = unrouteBody.indexOf('const graph = graphs.get(nodeFromRef(entry.contextRef));');
+    assert.ok(unroutePurge !== -1 && unrouteGraph !== -1 &&
+              unroutePurge < unrouteGraph,
+        'unroute pass purge must run before graphs.get');
+});
+

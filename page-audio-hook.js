@@ -1532,6 +1532,13 @@
             }
 
             const entryContext = nodeFromRef(entry.contextRef);
+            if (!entryContext || entryContext.state === "closed") {
+                // Context died/closed while its nodes stay alive: purge the
+                // stale entry instead of leaving it to the 30s sweep.
+                destinationConnections.delete(entry);
+                continue;
+            }
+
             // Re-routing implies audio should flow; revive a context we
             // idled out or these sources would play into silence.
             resumeIfSelfSuspended(entryContext);
@@ -1573,6 +1580,14 @@
             const source = nodeFromRef(entry.sourceRef);
             const dest = nodeFromRef(entry.destinationRef);
             if (!source || !dest) {
+                destinationConnections.delete(entry);
+                continue;
+            }
+
+            const entryContext = nodeFromRef(entry.contextRef);
+            if (!entryContext || entryContext.state === "closed") {
+                // Context died/closed while its nodes stay alive: purge the
+                // stale entry instead of leaving it to the 30s sweep.
                 destinationConnections.delete(entry);
                 continue;
             }

@@ -19,6 +19,7 @@
 - The content script's applyState sweep now schedules the existing bounded reconnect retry when reconnecting an isolated captured source fails, so hooked media that drops after an AudioContext close or a transient connect failure is recovered instead of staying stranded until an unrelated event resyncs it.
 - The page-audio hook now removes a cleaned-up media element's audio-route tracking entry during cleanup, promptly releasing its audio-device references on media churn and SPA rebuilds instead of holding them until garbage collection, and avoiding stale route entries for elements still retained after cleanup.
 - The page-audio hook now patches HTMLMediaElement.clearMediaKeys alongside setMediaKeys: on Gecko (Firefox), detaching keys now clears the stale keys-attached marker so a reused element can't misroute keyless DRM, while on Chromium the wrapper purely delegates to the native method (keeping DRM restriction sticky by design).
+- The page-audio hook now purges destination-routing entries whose AudioContext has died during the route and unroute passes, instead of leaving them to the 30-second backstop sweep; this stops stale entries from keeping the audio-activity check true and blocking the maintenance/watchdog timers from idle-stopping, and avoids touching dead contexts.
 
 ## V7.1 — Opt-in true-peak AudioWorklet limiter (October 2026)
 
