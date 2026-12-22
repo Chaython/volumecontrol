@@ -67,6 +67,7 @@ window.__vcNativeMuted = Object.getOwnPropertyDescriptor(HTMLMediaElement.protot
         token: tokenA,
         command: "setState",
         version: 2,
+        handshake: true,
         enabled: false,
         dB: 0,
         mono: false,
