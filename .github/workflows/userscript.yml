@@ -1,0 +1,75 @@
+name: Tampermonkey Userscript Checks
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+      - main
+    paths:
+      - "tampermonkey/**"
+      - "page-audio-hook.js"
+      - "manifest.json"
+      - "website/src/components/demo/popup.css"
+      - "scripts/build-userscript.mjs"
+      - "scripts/test-userscript.mjs"
+      - "scripts/test-eme-simulation.mjs"
+      - "scripts/test-regressions.mjs"
+      - "scripts/test-bg-sender.mjs"
+      - "scripts/test-list-removal.mjs"
+      - "website/public/tampermonkey/test-harness.html"
+      - "package.json"
+      - ".github/workflows/userscript.yml"
+  pull_request:
+    paths:
+      - "tampermonkey/**"
+      - "page-audio-hook.js"
+      - "manifest.json"
+      - "website/src/components/demo/popup.css"
+      - "scripts/build-userscript.mjs"
+      - "scripts/test-userscript.mjs"
+      - "scripts/test-eme-simulation.mjs"
+      - "scripts/test-regressions.mjs"
+      - "scripts/test-bg-sender.mjs"
+      - "scripts/test-list-removal.mjs"
+      - "website/public/tampermonkey/test-harness.html"
+      - "package.json"
+      - ".github/workflows/userscript.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: userscript-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/main' }}
+
+jobs:
+  userscript:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install pinned dependencies
+        run: npm ci
+
+      - name: Verify generated and published userscripts match source
+        run: |
+          node scripts/build-userscript.mjs --check
+          cmp -s tampermonkey/volume-control.user.js website/public/tampermonkey/volume-control.user.js
+
+      - name: Run userscript relay, DRM/CORS, and safety tests
+        run: node --test scripts/test-userscript.mjs
+
+      - name: Run remaining cross-platform regression tests
+        run: node --test scripts/test-regressions.mjs scripts/test-bg-sender.mjs scripts/test-list-removal.mjs
+
+      - name: Run EME/DRM lifecycle simulations
+        run: npm run test:eme

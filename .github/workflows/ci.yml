@@ -79,6 +79,9 @@ jobs:
           }
           Write-Host "Canonical userscript synchronized ($canonicalHash)."
 
+      - name: Verify canonical Tampermonkey userscript matches source
+        run: node scripts/build-userscript.mjs --check
+
       - name: Run regression tests
         run: npm test
 
@@ -211,6 +214,9 @@ jobs:
               throw "GitHub Pages userscript does not match the canonical Tampermonkey script."
           }
           Write-Host "Canonical userscript synchronized ($canonicalHash)."
+
+      - name: Verify canonical Tampermonkey userscript matches source
+        run: node scripts/build-userscript.mjs --check
 
       - name: Run regression suite
         run: npm test
