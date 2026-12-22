@@ -850,7 +850,12 @@
     var parentSyncReceived = false;
     var parentSyncRetryTimer = null;
     var parentSyncRetryCount = 0;
-    var PARENT_SYNC_RETRY_DELAYS = [250, 750, 2000];
+    // Keep asking until the parent replies — YouTube/Bing embeds can take
+    // several seconds to load, and giving up after 3 tries (~3 s) left the
+    // child frame permanently unsynced. First two retries are fast, then
+    // every 2 s indefinitely until parentSyncReceived.
+    var PARENT_SYNC_RETRY_DELAYS = [250, 750];
+    var PARENT_SYNC_RETRY_DELAY = 2000;
     var lastBroadcastRelayKey = '';
     var lastReportedParentRestriction = null;
 
@@ -936,8 +941,10 @@
                 command: 'requestState'
             }, '*');
         } catch (e) { /* ignore */ }
-        if (!parentSyncReceived && parentSyncRetryTimer === null && parentSyncRetryCount < PARENT_SYNC_RETRY_DELAYS.length) {
-            var delay = PARENT_SYNC_RETRY_DELAYS[parentSyncRetryCount++];
+        if (!parentSyncReceived && parentSyncRetryTimer === null) {
+            var delay = parentSyncRetryCount < PARENT_SYNC_RETRY_DELAYS.length
+                ? PARENT_SYNC_RETRY_DELAYS[parentSyncRetryCount++]
+                : PARENT_SYNC_RETRY_DELAY;
             parentSyncRetryTimer = setTimeout(function () {
                 parentSyncRetryTimer = null;
                 if (!parentSyncReceived) requestParentFrameState(false);
@@ -1182,7 +1189,11 @@
                     textContent: ENGINE_SOURCE
                 });
                 if (injected) {
-                    injected.remove();
+                    // Dynamically inserted scripts execute asynchronously —
+                    // removing the element immediately cancels execution, so
+                    // the engine never installs (first attempt breaks the
+                    // audio pipe; only the 2 s sandbox fallback worked).
+                    injected.onload = function () { injected.remove(); };
                     return true;
                 }
             }
@@ -1193,8 +1204,8 @@
         try {
             var s = document.createElement('script');
             s.textContent = ENGINE_SOURCE;
+            s.onload = function () { s.remove(); };
             (document.head || document.documentElement).appendChild(s);
-            s.remove();
             return true;
         } catch (e) {
             console.warn('[VolumeControl/Tampermonkey] inline engine injection failed:', e);
