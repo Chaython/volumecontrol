@@ -128,7 +128,7 @@ test('floating UI markup is compatible with YouTube Trusted Types enforcement', 
   assert.match(template, /tt\.createPolicy\(trustedHTMLPolicyName/);
   assert.match(template, /createHTML: function \(value\) \{ return value; \}/);
   assert.match(template, /btn\.innerHTML = trustedHTML\(/);
-  assert.match(template, /popupWrap\.innerHTML = trustedHTML\(POPUP_HTML \+ ADVANCED_HTML\)/);
+  assert.match(template, /popupWrap\.innerHTML = trustedHTML\(HIDE_OVERLAY_HTML \+ POPUP_HTML \+ ADVANCED_HTML\)/);
   assert.equal((template.match(/\.innerHTML\s*=/g) || []).length, 2,
     'the icon and popup must be the only remaining innerHTML assignments');
   assert.doesNotMatch(template, /createPolicy\(['"]default['"]/,

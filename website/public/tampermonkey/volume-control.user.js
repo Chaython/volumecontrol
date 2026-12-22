@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Volume Control — Per-Site Volume Booster
 // @namespace    https://github.com/Chaython/volumecontrol
-// @version      7.1.21
+// @version      7.1.23
 // @description  Real per-site volume control from the Volume Control browser extension: ±32 dB boost, music/adaptive normalizer, mono down-mix and a safety limiter — running the extension's actual page-audio-hook engine on any site.
 // @author       Chaython
 // @license      ISC
@@ -5764,7 +5764,10 @@
         // ---- popup (popup.html structure, popup.css classes) ----------------
         var popupWrap = document.createElement('div');
         popupWrap.className = 'vc-popup-anchor';
-        popupWrap.innerHTML = trustedHTML(POPUP_HTML + ADVANCED_HTML);
+        // Hide ball lives on the ANCHOR (not in .vc-popup), so it can straddle
+        // the popup's top-right corner without .vc-popup's overflow:hidden
+        // clipping it, and without entering any layout flow.
+        popupWrap.innerHTML = trustedHTML(HIDE_OVERLAY_HTML + POPUP_HTML + ADVANCED_HTML);
         shadow.appendChild(popupWrap);
         var root = popupWrap.querySelector('.vc-popup.vc-main');
         var advRoot = popupWrap.querySelector('.vc-advanced');
@@ -5788,7 +5791,7 @@
         var rememberCheckbox = root.querySelector('#remember-checkbox');
         var activeCheckbox = root.querySelector('#enable-checkbox');
         var settingsBtn = root.querySelector('#settings');
-        var hideOverlayBtn = root.querySelector('#hide-overlay');
+        var hideOverlayBtn = popupWrap.querySelector('#hide-overlay');
         var exclusionMsg = root.querySelector('.exclusion-message');
         var exclusionDetail = root.querySelector('.exclusion-detail');
 
@@ -6638,6 +6641,13 @@
         };
     }
 
+    // Floating close ball: child of the anchor, centred on the popup's
+    // top-right corner. Purely absolute — no flow, no reserved space, so
+    // the volume slider and switch rows keep their normal size/centring.
+    var HIDE_OVERLAY_HTML =
+        '<button id="hide-overlay" class="settings" type="button" aria-label="Hide Volume Control overlay" title="Hide overlay (Alt+Shift+H)">' +
+        '  <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A10.8 10.8 0 0 1 12 5c5 0 9 5 9 7a9.8 9.8 0 0 1-2.1 3.1M6.2 6.2C3.8 7.8 3 10.2 3 12c0 1.2 1.4 3.2 3.6 4.7A10.6 10.6 0 0 0 12 19c1.1 0 2.2-.2 3.2-.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>';
+
     // popup.html markup (extension classes, popup.css-driven)
     var POPUP_HTML =
         '<div class="vc-popup vc-main" role="dialog" aria-label="Volume Control popup">' +
@@ -6713,8 +6723,6 @@
         '          <span class="label-text">Active</span>' +
         '        </label>' +
         '        <button id="settings" class="settings" type="button" aria-label="Open advanced options">Settings</button>' +
-        '        <button id="hide-overlay" class="settings" type="button" aria-label="Hide Volume Control overlay" title="Hide overlay (Alt+Shift+H)">' +
-        '          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A10.8 10.8 0 0 1 12 5c5 0 9 5 9 7a9.8 9.8 0 0 1-2.1 3.1M6.2 6.2C3.8 7.8 3 10.2 3 12c0 1.2 1.4 3.2 3.6 4.7A10.6 10.6 0 0 0 12 19c1.1 0 2.2-.2 3.2-.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' +
         '      </div>' +
         '    </div>' +
         '  </div>' +
@@ -6839,7 +6847,7 @@
         '    </div>' +
         '    <div class="vc-adv-section">' +
         '      <div class="vc-adv-h">About</div>' +
-        '      <div class="vc-adv-row vc-adv-about"><span>About Volume Control <strong>v7.1.21</strong></span>' +
+        '      <div class="vc-adv-row vc-adv-about"><span>About Volume Control <strong>v7.1.23</strong></span>' +
         '        <a class="vc-adv-site" href="https://chaython.github.io/volumecontrol/" target="_blank" rel="noreferrer">chaython.github.io/volumecontrol \u2197</a></div>' +
         '      <div class="vc-adv-hint">Open Source project hosted on GitHub. Developed by Chaython.</div>' +
         '    </div>' +
@@ -6875,6 +6883,15 @@
         '.vc-popup-anchor.vc-tm-open{opacity:1;transform:translateY(0) scale(1);pointer-events:auto;}',
         '.vc-popup-anchor .vc-popup{box-shadow:0 12px 40px rgba(0,0,0,.35);',
         'border-radius:8px;overflow:hidden;}',
+        // Close ball centred on the anchor's top-right corner: half on the
+        // popup, half floating over the page. No layout impact.
+        '.vc-popup-anchor > #hide-overlay{position:absolute;top:-14px;right:-14px;z-index:3;',
+        'width:28px;height:28px;min-height:0;padding:0;margin:0;border-radius:50%;',
+        'display:flex;align-items:center;justify-content:center;text-decoration:none;',
+        'background:#fff;color:#333;border:1px solid rgba(0,0,0,.15);',
+        'box-shadow:0 2px 10px rgba(0,0,0,.25);cursor:pointer;}',
+        '.vc-popup-anchor > #hide-overlay:hover{background:#f1f3f4;opacity:1;}',
+        '@media (prefers-color-scheme:dark){.vc-popup-anchor > #hide-overlay{background:#202124;color:#e8eaed;border-color:rgba(255,255,255,.2);}}',
         '@media (max-width:480px){.vc-popup-anchor{width:calc(100vw - 24px);}}',
         '@media (prefers-color-scheme:dark){.vc-tm-btn{background:#202124;color:#e8eaed;border-color:rgba(255,255,255,.2);}}',
         '@keyframes vc-tm-pulse{0%{transform:scale(1);}45%{transform:scale(1.16);',
