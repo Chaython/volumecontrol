@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased — Matching, privacy, and release hardening
+## V7.1 — Matching, privacy, and release hardening (December 2026)
+
+> 🎄 **Merry Christmas!** Thank you to everyone who used, reported bugs in, starred, or contributed to Volume Control this year — every report, test, and pull request made this release possible. Wishing you a happy holiday and a louder, cleaner-sounding new year. — Chaython
 
 - Made path wildcards recursive in both the extension and userscript; a trailing `/*` also matches its base path.
 - Reject common public suffix roots in access lists and avoid treating prototype-named hosts as inherited object properties.
@@ -24,12 +26,32 @@
 - Heavy maintenance timers (meter, sweeps, restriction audit, Howler poll) run only during audio or WebAudio activity, while the lightweight `hookReady` heartbeat and watchdog remain active on connected tabs (stopping on disable/blocklist) so an idle tab recovers cleanly if the extension reloads without locking out the new bridge token.
 - CI: the real-site playback probes now also re-run on Tampermonkey userscript-edition (`tampermonkey/**`) and builder (`scripts/build-userscript.mjs`) changes, not just the extension sources.
 
-## V7.1 — Opt-in true-peak AudioWorklet limiter (October 2026)
+### True-peak limiter (opt-in)
 
 - Exposed the experimental true-peak limiter as an explicit opt-in setting; it remains disabled by default and applies only to the isolated compatibility audio route.
 - Route through the AudioWorklet only after the module and processor initialize successfully. If module loading, processor creation, or runtime processing fails, mark the experiment failed and recover through the existing compressor-protected route rather than leaving the route disconnected or sending boosted audio unprotected.
 - Keep the MAIN-world/page-managed route on the existing compressor path; the experimental limiter is not advertised as globally active or as certified BS.1770 true-peak protection.
 - Preserve the existing lookahead DSP and regression tests for opt-in defaults, AudioWorklet routing, ceiling updates, and failure fallback.
+
+### Tampermonkey edition
+
+- Added the Tampermonkey userscript edition in the root `tampermonkey/` folder, generated from the real `page-audio-hook.js` engine and popup CSS by `scripts/build-userscript.mjs`, with a build-freshness check and a dedicated userscript CI workflow so the published copies can never silently go stale.
+- Fixed the floating GUI (visible popup, corner margins, first-run intro) and fixed floating-button drag tracking, including a drag-sync regression test for the line-array `ENGINE_SOURCE` embed.
+- Fixed CSP injection and resilient floating UI on Edge, including a fallback popup that stays interactive when page styles are blocked, and made the overlay Trusted Types-safe on strict sites.
+- Added an overlay visibility (hide) toggle with a floating close ball on the popup's top-right corner, plus `Alt+Shift+H` to show or hide the overlay; the hide control lives outside the switch rows so it no longer pushes them around.
+- Fixed SPA `History` receiver binding in the userscript so navigation hooks keep working on single-page sites.
+- Added a minified release asset (`volume-control.min.user.js`) and a latest-release README link; the userscript now embeds its engine and CSS as line arrays rather than single-line JSON, so Greasy Fork does not flag it as minified code.
+- Documented the edition in `tampermonkey/README.md` (including Edge injection troubleshooting), with a Greasy Fork-compatible description in `GREASYFORK.md`.
+
+### Website and stats
+
+- Replaced the stats dashboard with a live-preview website and refreshed the demo playground, samples, and dev workspace; the homepage now embeds the real extension popup with isolated interactions.
+- Hardened statistics data loading with source fallback and a source-fallback parse fix; the static export now defaults to localStorage stats mode.
+
+### CI and release
+
+- Expanded CI across supported Node versions with scheduled browser checks, and added a userscript freshness gate plus EME/DRM playback simulation tests (including a Gecko key-detach lifecycle test).
+- Restored daily prereleases with the userscript asset and pinned the build toolchain; fixed the Chromium extension-worker discovery and functional-smoke options-page launch.
 
 ## V7.0 — First stable release with audio normalization (October 2026)
 
