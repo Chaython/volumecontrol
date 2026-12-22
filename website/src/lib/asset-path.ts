@@ -13,5 +13,5 @@ export function asset(path: string): string {
   return `${BASE_PATH}${path}`;
 }
 
-/** True when running as a static export (GitHub Pages build). */
-export const IS_STATIC_EXPORT = process.env.NEXT_PUBLIC_STATIC_MODE === "1";
+/** True when running without backend API routes (localStorage + bundled stats). */
+export const IS_STATIC_EXPORT = process.env.NEXT_PUBLIC_STATIC_MODE !== "0";
