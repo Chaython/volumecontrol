@@ -299,10 +299,6 @@ AMO/Chrome Web Store review note: host access, early `document_start` injection,
 
 <img width="472" height="182" alt="firefox_sqvsowk1NI" src="https://github.com/user-attachments/assets/7790e01c-ccb5-41c1-b24c-0ac4123b35ab" />
 
-<img width="472" height="182" alt="firefox_6Jn4rh739p" src="https://github.com/user-attachments/assets/f368b636-ac39-4e23-b929-c6f29b34b8b9" />
-
-
-
 ## 🛠️ Technicals
 
 <details>
