@@ -2060,6 +2060,15 @@
 
         // ---- refresh (badge + controls) ---------------------------------------
         function refresh() {
+            // Re-read the hook's published aggregate directly: the extension's
+            // cs.js does the same on every query, so a pageRestrictionChanged
+            // publish lost before the bridge token was adopted still clamps
+            // the slider here (the template alone never re-checked the DOM).
+            try {
+                var dsRestriction = document.documentElement.dataset.vcPageMediaRestriction || '';
+                engineRestriction = dsRestriction === 'restricted' ? 'restricted'
+                    : dsRestriction === 'cross-origin' ? 'cross-origin' : '';
+            } catch (e) { /* dataset unreadable — keep last verdict */ }
             var active = state.enabled;
             var m = maxDb();
             var shown = displayDb();

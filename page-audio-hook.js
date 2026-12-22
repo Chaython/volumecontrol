@@ -1117,6 +1117,12 @@
     // aggregate on the documentElement lets the content script's boost-limit
     // verdict include them.
     let lastPublishedPageRestriction = null;
+    // True once a publish reached the controller with a live bridge token.
+    // A publish made before the first setState handshake is lost (postToContentScript
+    // no-ops without a token), and the play/encrypted dedupe below would then
+    // never re-send it — so setState re-publishes until this flips (issue: the
+    // userscript edition never clamped its slider on DRM sites).
+    let restrictionPublishedWithToken = false;
     let pendingRelaxation = null; // { restriction, since } — surviving the hysteresis window
     const RESTRICTION_RELAX_DELAY_MS = 500;
 
@@ -1126,6 +1132,7 @@
 
     function publishPageMediaRestriction(restriction) {
         lastPublishedPageRestriction = restriction;
+        restrictionPublishedWithToken = Boolean(bridgeToken);
         try {
             const ds = document.documentElement.dataset;
             if (restriction) ds.vcPageMediaRestriction = restriction;
@@ -1141,7 +1148,7 @@
         postToContentScript("pageRestrictionChanged", { restriction });
     }
 
-    function updatePageMediaRestriction() {
+    function updatePageMediaRestriction(forcePublish) {
         let restriction = "";
         for (const element of mediaElements) {
             // A paused/ended DRM player must not cap a separate clear player;
@@ -1162,15 +1169,17 @@
             }
         }
 
-        if (restriction === lastPublishedPageRestriction) {
+        if (restriction === lastPublishedPageRestriction && !forcePublish) {
             // Nothing new to say; a pending relaxation that matches the
             // published value is stale (transient during a src swap).
             pendingRelaxation = null;
             return;
         }
 
-        if (lastPublishedPageRestriction === null) {
-            // First computation on this page — publish immediately.
+        if (lastPublishedPageRestriction === null || forcePublish) {
+            // First computation on this page — publish immediately. A forced
+            // re-publish (setState token adoption) re-sends the current
+            // aggregate even if unchanged: it may have been lost pre-token.
             pendingRelaxation = null;
             publishPageMediaRestriction(restriction);
             return;
@@ -3056,6 +3065,9 @@
         applyStateToMediaElements();
         releasePreflightMediaMute();
         if (!state.enabled) restorePatchedPageApis();
+        // Re-send the aggregate if it was published before the bridge token
+        // was adopted (pre-token publishes are lost and deduped thereafter).
+        if (!restrictionPublishedWithToken) updatePageMediaRestriction(true);
     }
 
     function restoreNativeBehavior() {
@@ -3113,7 +3125,52 @@
         bridgeToken = null;
     }
 
+    // Shadow-DOM media: innerHTML/attachShadow insertions never reach the
+    // light-DOM MutationObserver or the createElement patch, so shadow-root
+    // <audio>/<video> stay unregistered (no play listener, no restriction
+    // aggregate — the "DRM not caught" report on shadow-root players).
+    // Walk every shadow root once, register its media, observe it for later
+    // insertions, and recurse into nested shadow roots.
+    const shadowRootsObserved = new WeakSet();
+    function scanShadowRoot(root) {
+        try {
+            for (const element of root.querySelectorAll("audio, video")) {
+                registerMediaElement(element);
+            }
+        } catch (e) {}
+        try {
+            const observer = new MutationObserver((mutations) => {
+                for (const mutation of mutations) {
+                    for (const node of mutation.addedNodes) {
+                        if (!node || node.nodeType !== 1) continue;
+                        if (node.tagName === "AUDIO" || node.tagName === "VIDEO") {
+                            registerMediaElement(node);
+                        } else if (node.querySelectorAll) {
+                            for (const el of node.querySelectorAll("audio, video")) {
+                                registerMediaElement(el);
+                            }
+                        }
+                        if (node.shadowRoot) scanShadowRoot(node.shadowRoot);
+                    }
+                }
+            });
+            observer.observe(root, { childList: true, subtree: true });
+        } catch (e) {}
+    }
+    function scanShadowRoots(root) {
+        try {
+            for (const host of root.querySelectorAll("*")) {
+                const sr = host.shadowRoot;
+                if (sr && !shadowRootsObserved.has(sr)) {
+                    shadowRootsObserved.add(sr);
+                    scanShadowRoot(sr);
+                }
+            }
+        } catch (e) {}
+    }
+
     function runRestrictionAudit() {
+        scanShadowRoots(document);
         updatePageMediaRestriction();
         for (const element of Array.from(mediaElements)) {
             const entry = mediaState.get(element);
@@ -3506,9 +3563,9 @@
             }
         }
 
-        if (document.documentElement) scanMediaElements(document);
+        if (document.documentElement) { scanMediaElements(document); scanShadowRoots(document); }
         else document.addEventListener("DOMContentLoaded", () => {
-            if (state.extensionActive && state.enabled) scanMediaElements(document);
+            if (state.extensionActive && state.enabled) { scanMediaElements(document); scanShadowRoots(document); }
         }, { once: true });
 
         if (!mediaObserver) mediaObserver = watchForInjectedMediaElements();
