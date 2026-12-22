@@ -1,8 +1,14 @@
 {
   "name": "volume-control",
   "private": true,
+  "workspaces": [
+    "website"
+  ],
   "scripts": {
-    "test": "node --test scripts/test-userscript.mjs scripts/test-regressions.mjs scripts/test-managed-attr-race.mjs scripts/test-build.mjs scripts/test-bg-sender.mjs scripts/test-list-removal.mjs",
+    "dev": "npm run dev --workspace=volume-control-website",
+    "build": "npm run build --workspace=volume-control-website",
+    "start": "npm run start --workspace=volume-control-website",
+    "test": "node --test scripts/test-userscript.mjs scripts/test-regressions.mjs scripts/test-build.mjs scripts/test-bg-sender.mjs scripts/test-list-removal.mjs",
     "test:eme": "node --test scripts/test-eme-simulation.mjs"
   },
   "engines": {

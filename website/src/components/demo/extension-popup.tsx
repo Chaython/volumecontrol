@@ -244,13 +244,14 @@ export function ExtensionPopup({
     : normalizerReasonNote;
 
   return (
-    <div className="vc-popup-anchor">
-      <div
-        ref={rootRef}
-        className={`vc-popup ${browserDark ? "vc-popup-dark" : ""}`}
-        role="dialog"
-        aria-label="Volume Control popup"
-      >
+    <div className={`vc-popup-anchor ${browserDark ? "vc-popup-dark" : ""}`}>
+      <div className="vc-popup-frame">
+        <div
+          ref={rootRef}
+          className={`vc-popup ${browserDark ? "vc-popup-dark" : ""}`}
+          role="dialog"
+          aria-label="Volume Control popup"
+        >
         <div
           id="popup-content"
           className={`${!extensionActive ? "excluded-site" : ""} ${muted ? "is-muted" : ""}`}
@@ -424,6 +425,7 @@ export function ExtensionPopup({
               </button>
             </div>
           </div>
+        </div>
         </div>
       </div>
     </div>

@@ -33,25 +33,62 @@ import { useExtensionStore } from "@/lib/volume-control/store";
 import { asset, IS_STATIC_EXPORT } from "@/lib/asset-path";
 import fallbackStats from "@/data/repo-stats.json";
 
+const LIVE_STATS_URL =
+  "https://raw.githubusercontent.com/Chaython/volumecontrol/master/docs/stats.json";
+
 interface RepoStats {
+  schemaVersion?: number;
+  generatedAt?: string;
   firefox?: { averageDailyUsers?: number; rating?: number };
   edge?: { activeInstallCount?: number; rating?: number };
   github?: { stars?: number; forks?: number };
 }
 
+function isValidStats(data: unknown): data is RepoStats {
+  if (!data || typeof data !== "object") return false;
+  const candidate = data as Record<string, unknown>;
+  return candidate.schemaVersion === 2 && Boolean(candidate.firefox) && Boolean(candidate.github);
+}
+
+function formatStatsDate(iso?: string): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
 function useRepoStats() {
-  // Static GitHub Pages build: no API routes — the stats snapshot ships with
-  // the bundle, so it becomes the initial (and final) state. Otherwise hit
-  // the live API, falling back to the snapshot if it is unavailable.
-  const [stats, setStats] = useState<RepoStats | null>(
-    IS_STATIC_EXPORT ? (fallbackStats as RepoStats) : null
-  );
+  const [stats, setStats] = useState<RepoStats>(fallbackStats as RepoStats);
   useEffect(() => {
-    if (IS_STATIC_EXPORT) return;
-    fetch("/api/stats")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => setStats(data ?? (fallbackStats as RepoStats)))
-      .catch(() => setStats(fallbackStats as RepoStats));
+    let cancelled = false;
+    const candidates = [LIVE_STATS_URL, asset("/stats.json")];
+    (async () => {
+      for (const url of candidates) {
+        try {
+          const sep = url.includes("?") ? "&" : "?";
+          const res = await fetch(`${url}${sep}_=${Date.now()}`, {
+            cache: "no-store",
+            headers: { Accept: "application/json" },
+          });
+          if (!res.ok) continue;
+          const data: unknown = await res.json();
+          if (isValidStats(data)) {
+            if (!cancelled) setStats(data);
+            return;
+          }
+        } catch {
+          // Try next candidate
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
   return stats;
 }
@@ -200,38 +237,54 @@ export default function Home() {
           </div>
 
           {stats && (
-            <div className="mt-10 flex items-center justify-center gap-6 sm:gap-10 text-sm text-zinc-400 flex-wrap">
-              <span className="flex items-center gap-1.5">
-                <Users className="w-4 h-4 text-emerald-400" />
-                <strong className="text-zinc-100 font-semibold">
-                  {stats.firefox?.averageDailyUsers
-                    ? stats.firefox.averageDailyUsers.toLocaleString()
-                    : "—"}
-                </strong>
-                daily users
-              </span>
-              <span className="flex items-center gap-1.5">
-                <Star className="w-4 h-4 text-amber-400" />
-                <strong className="text-zinc-100 font-semibold">
-                  {stats.firefox?.rating ? stats.firefox.rating.toFixed(1) : "—"}
-                </strong>
-                Firefox rating
-              </span>
-              <span className="flex items-center gap-1.5">
-                <Github className="w-4 h-4" />
-                <strong className="text-zinc-100 font-semibold">
-                  {stats.github?.stars ?? "—"}
-                </strong>
-                GitHub stars
-              </span>
-              <a
-                href={asset("/stats.html")}
-                className="flex items-center gap-1.5 text-emerald-300 hover:text-emerald-200 transition-colors"
-                title="Live usage statistics dashboard"
-              >
-                <BarChart3 className="w-4 h-4" />
-                Full statistics
-              </a>
+            <div className="mt-10 space-y-2.5">
+              <div className="flex items-center justify-center gap-6 sm:gap-10 text-sm text-zinc-400 flex-wrap">
+                <span className="flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-emerald-400" />
+                  <strong className="text-zinc-100 font-semibold">
+                    {stats.firefox?.averageDailyUsers
+                      ? stats.firefox.averageDailyUsers.toLocaleString("en-US")
+                      : "—"}
+                  </strong>
+                  daily users
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <Star className="w-4 h-4 text-amber-400" />
+                  <strong className="text-zinc-100 font-semibold">
+                    {stats.firefox?.rating ? stats.firefox.rating.toFixed(1) : "—"}
+                  </strong>
+                  Firefox rating
+                </span>
+                {typeof stats.edge?.activeInstallCount === "number" && (
+                  <span className="flex items-center gap-1.5">
+                    <Globe className="w-4 h-4 text-sky-400" />
+                    <strong className="text-zinc-100 font-semibold">
+                      {stats.edge.activeInstallCount.toLocaleString("en-US")}
+                    </strong>
+                    Edge users
+                  </span>
+                )}
+                <span className="flex items-center gap-1.5">
+                  <Github className="w-4 h-4" />
+                  <strong className="text-zinc-100 font-semibold">
+                    {stats.github?.stars ?? "—"}
+                  </strong>
+                  GitHub stars
+                </span>
+                <a
+                  href={asset("/stats.html")}
+                  className="flex items-center gap-1.5 text-emerald-300 hover:text-emerald-200 transition-colors"
+                  title="Live usage statistics dashboard"
+                >
+                  <BarChart3 className="w-4 h-4" />
+                  Full statistics
+                </a>
+              </div>
+              {formatStatsDate(stats.generatedAt) && (
+                <p className="text-xs text-zinc-500">
+                  Updated {formatStatsDate(stats.generatedAt)} · refreshed daily
+                </p>
+              )}
             </div>
           )}
         </div>

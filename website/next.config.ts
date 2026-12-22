@@ -23,6 +23,7 @@ const nextConfig: NextConfig = isStaticExport
     }
   : {
       output: "standalone",
+      allowedDevOrigins: ["**.run.app"],
       typescript: { ignoreBuildErrors: true },
       reactStrictMode: false,
     };

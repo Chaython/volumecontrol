@@ -40,6 +40,7 @@
 .vc-popup input[type="range"]:focus { outline: none; }
 
 .vc-popup input[type="range"]::-webkit-slider-runnable-track {
+  box-sizing: content-box;
   width: 100%;
   height: 10px;
   background-color: #e0e0e0;
@@ -60,6 +61,7 @@
 }
 
 .vc-popup input[type="range"]::-moz-range-track {
+  box-sizing: content-box;
   width: 100%;
   height: 10px;
   background-color: #e0e0e0;
@@ -165,6 +167,7 @@
 
 .vc-popup #popup-content {
   padding-top: 12px;
+  padding-bottom: 15px;
 }
 
 /* --- VOLUME ROW --- */
@@ -251,7 +254,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 0 15px;
-  margin-bottom: 15px;
+  margin-bottom: 0;
 }
 
 .vc-popup .left {

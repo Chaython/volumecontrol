@@ -4,7 +4,9 @@
   "private": true,
   "description": "Live-preview website for the Volume Control browser extension \u2014 deployable to GitHub Pages as a fully static export.",
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -p 3000 -H 0.0.0.0",
+    "build": "next build",
+    "start": "next start -p 3000 -H 0.0.0.0",
     "build:static": "NEXT_PUBLIC_STATIC_MODE=1 NEXT_PUBLIC_BASE_PATH=/volumecontrol next build",
     "lint": "eslint ."
   },

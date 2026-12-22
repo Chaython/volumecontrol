@@ -9,7 +9,7 @@
  */
 
 import { useEffect, useRef } from "react";
-import { UploadCloud, Music4, Waves, FileVideo, X, ShieldAlert, Globe, Radio } from "lucide-react";
+import { UploadCloud, Music4, Waves, FileVideo, X, ShieldAlert, Globe, Radio, Headphones, Gauge, Film } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useExtensionStore } from "@/lib/volume-control/store";
 import type { MediaItem } from "@/lib/volume-control/store";
@@ -40,6 +40,7 @@ function EngineMedia({ item }: { item: MediaItem; browserDark?: boolean }) {
           src={item.url}
           controls
           playsInline
+          suppressHydrationWarning
           className="w-full rounded-lg bg-black max-h-72"
         />
       </div>
@@ -47,7 +48,13 @@ function EngineMedia({ item }: { item: MediaItem; browserDark?: boolean }) {
   }
   return (
     <div className="mt-2">
-      <audio ref={audioRef} src={item.url} controls className="w-full" />
+      <audio
+        ref={audioRef}
+        src={item.url}
+        controls
+        suppressHydrationWarning
+        className="w-full"
+      />
     </div>
   );
 }
@@ -97,11 +104,11 @@ export function SiteNav({ browserDark }: { browserDark: boolean }) {
 const DEMO_TRACKS: MediaItem[] = [
   {
     id: "demo-quiet-music",
-    name: "Ambient Progression (quiet mix)",
+    name: "Lo-fi Keys (quiet mix)",
     url: asset("/samples/quiet-music.mp3"),
     kind: "audio",
     isObjectUrl: false,
-    tag: "−30 dBFS · try boosting +12 dB",
+    tag: "−30 dBFS stereo · try boosting +12 dB",
   },
   {
     id: "demo-dynamic-music",
@@ -109,11 +116,52 @@ const DEMO_TRACKS: MediaItem[] = [
     url: asset("/samples/dynamic-music.mp3"),
     kind: "audio",
     isObjectUrl: false,
-    tag: "quiet verse, loud chorus · perfect for Normalize",
+    tag: "quiet verse, loud chorus · try Normalize",
+  },
+  {
+    id: "demo-stereo-pingpong",
+    name: "Stereo Ping-Pong (hard L/R)",
+    url: asset("/samples/stereo-pingpong.mp3"),
+    kind: "audio",
+    isObjectUrl: false,
+    tag: "alternating left/right · try Mono down-mix",
+  },
+  {
+    id: "demo-punchy-limiter",
+    name: "Punchy Bass & Drums (peaks −1 dBFS)",
+    url: asset("/samples/punchy-limiter.mp3"),
+    kind: "audio",
+    isObjectUrl: false,
+    tag: "tight transients · test Boost + safety limiter",
   },
 ];
 
+function TrackIcon({ id }: { id: string }) {
+  switch (id) {
+    case "demo-quiet-music":
+      return <Waves className="w-4 h-4" />;
+    case "demo-dynamic-music":
+      return <Radio className="w-4 h-4" />;
+    case "demo-stereo-pingpong":
+      return <Headphones className="w-4 h-4" />;
+    case "demo-punchy-limiter":
+      return <Gauge className="w-4 h-4" />;
+    default:
+      return <Music4 className="w-4 h-4" />;
+  }
+}
+
+const VIDEO_BOOTH_SAMPLE: MediaItem = {
+  id: "demo-left-right-video",
+  name: "Stereo / Mono Channel Test Video (Left / Right / Both)",
+  url: asset("/samples/left-right-video.mp4"),
+  kind: "video",
+  isObjectUrl: false,
+  tag: "hard L/R video · toggle Mono in the popup to hear both ears",
+};
+
 export function MediaPlayground({ browserDark }: { browserDark: boolean }) {
+  const siteUrl = useExtensionStore((s) => s.site.url);
   const playlist = useExtensionStore((s) => s.playlists["demo.local"] ?? []);
   const addMediaItems = useExtensionStore((s) => s.addMediaItems);
   const removeMediaItem = useExtensionStore((s) => s.removeMediaItem);
@@ -122,6 +170,14 @@ export function MediaPlayground({ browserDark }: { browserDark: boolean }) {
   const crossOrigin = useExtensionStore((s) => Boolean(s.crossOrigin["demo.local"]));
   const setCrossOrigin = useExtensionStore((s) => s.setCrossOrigin);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  let pathname = "/playground";
+  try {
+    pathname = new URL(siteUrl).pathname;
+  } catch {
+    /* ignore */
+  }
+  const isVideoBooth = pathname.startsWith("/playground/video-booth");
 
   const addFiles = (files: FileList | File[]) => {
     const items = Array.from(files)
@@ -148,13 +204,16 @@ export function MediaPlayground({ browserDark }: { browserDark: boolean }) {
       <header className={cn("border-b px-6 py-4", browserDark ? "border-zinc-800 bg-[#232329]" : "border-zinc-200 bg-[#fafbfc]")}>
         <div className="max-w-3xl mx-auto flex items-center gap-3">
           <span className={cn("w-9 h-9 rounded-lg grid place-items-center shrink-0", browserDark ? "bg-emerald-900/40 text-emerald-300" : "bg-emerald-100 text-emerald-700")}>
-            <Music4 className="w-5 h-5" />
+            {isVideoBooth ? <Film className="w-5 h-5" /> : <Music4 className="w-5 h-5" />}
           </span>
           <div>
-            <h1 className="text-lg font-semibold leading-tight">Media Playground</h1>
+            <h1 className="text-lg font-semibold leading-tight">
+              {isVideoBooth ? "Video Booth" : "Media Playground"}
+            </h1>
             <p className={cn("text-xs", browserDark ? "text-zinc-400" : "text-zinc-500")}>
-              demo.local — a test page full of HTML5 media. Open the Volume Control popup in the
-              toolbar to control everything on this page.
+              {isVideoBooth
+                ? "demo.local/playground/video-booth — test one-sided stereo video and Mono down-mixing."
+                : "demo.local — a test page full of HTML5 media. Open the Volume Control popup in the toolbar to control everything on this page."}
             </p>
           </div>
           <SiteNav browserDark={browserDark} />
@@ -162,34 +221,63 @@ export function MediaPlayground({ browserDark }: { browserDark: boolean }) {
       </header>
 
       <main className="max-w-3xl mx-auto px-6 py-6 space-y-6">
-        {/* Demo tracks */}
-        <section aria-label="Demo tracks">
-          <h2 className={cn("text-xs font-semibold uppercase tracking-wider mb-3", browserDark ? "text-zinc-500" : "text-zinc-400")}>
-            Demo tracks
-          </h2>
-          <div className="space-y-3">
-            {DEMO_TRACKS.map((track) => (
-              <article
-                key={track.id}
-                className={cn(
-                  "rounded-xl border p-4 transition-colors",
-                  browserDark ? "border-zinc-800 bg-[#232329]" : "border-zinc-200 bg-white shadow-sm",
-                )}
-              >
-                <div className="flex items-center gap-3">
-                  <span className={cn("w-8 h-8 rounded-full grid place-items-center shrink-0", browserDark ? "bg-emerald-900/40 text-emerald-300" : "bg-emerald-50 text-emerald-600")}>
-                    {track.id === "demo-quiet-music" ? <Waves className="w-4 h-4" /> : <Radio className="w-4 h-4" />}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium truncate">{track.name}</p>
-                    <p className={cn("text-xs", browserDark ? "text-zinc-500" : "text-zinc-400")}>{track.tag}</p>
-                  </div>
+        {isVideoBooth ? (
+          /* Built-in HTML5 left/right test video wired into VolumeEngine */
+          <section aria-label="Built-in stereo video test">
+            <h2 className={cn("text-xs font-semibold uppercase tracking-wider mb-3", browserDark ? "text-zinc-500" : "text-zinc-400")}>
+              Stereo / Mono test video
+            </h2>
+            <article
+              className={cn(
+                "rounded-xl border p-4 transition-colors",
+                browserDark ? "border-zinc-800 bg-[#232329]" : "border-zinc-200 bg-white shadow-sm",
+              )}
+            >
+              <div className="flex items-center gap-3 mb-2">
+                <span className={cn("w-8 h-8 rounded-full grid place-items-center shrink-0", browserDark ? "bg-emerald-900/40 text-emerald-300" : "bg-emerald-50 text-emerald-600")}>
+                  <Headphones className="w-4 h-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium truncate">{VIDEO_BOOTH_SAMPLE.name}</p>
+                  <p className={cn("text-xs", browserDark ? "text-zinc-500" : "text-zinc-400")}>{VIDEO_BOOTH_SAMPLE.tag}</p>
                 </div>
-                <EngineMedia item={track} browserDark={browserDark} />
-              </article>
-            ))}
-          </div>
-        </section>
+              </div>
+              <EngineMedia item={VIDEO_BOOTH_SAMPLE} browserDark={browserDark} />
+              <p className={cn("text-xs mt-3 rounded-lg border px-3 py-2 leading-relaxed", browserDark ? "border-emerald-800/60 bg-emerald-950/30 text-emerald-200" : "border-emerald-200 bg-emerald-50 text-emerald-900")}>
+                <strong>Mono suggestion:</strong> Audio alternates hard-left and hard-right (just like broken one-sided news clips). Open the Volume Control popup and enable <strong>Mono</strong> to hear both sides evenly.
+              </p>
+            </article>
+          </section>
+        ) : (
+          /* Demo tracks */
+          <section aria-label="Demo tracks">
+            <h2 className={cn("text-xs font-semibold uppercase tracking-wider mb-3", browserDark ? "text-zinc-500" : "text-zinc-400")}>
+              Demo tracks
+            </h2>
+            <div className="space-y-3">
+              {DEMO_TRACKS.map((track) => (
+                <article
+                  key={track.id}
+                  className={cn(
+                    "rounded-xl border p-4 transition-colors",
+                    browserDark ? "border-zinc-800 bg-[#232329]" : "border-zinc-200 bg-white shadow-sm",
+                  )}
+                >
+                  <div className="flex items-center gap-3">
+                    <span className={cn("w-8 h-8 rounded-full grid place-items-center shrink-0", browserDark ? "bg-emerald-900/40 text-emerald-300" : "bg-emerald-50 text-emerald-600")}>
+                      <TrackIcon id={track.id} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium truncate">{track.name}</p>
+                      <p className={cn("text-xs", browserDark ? "text-zinc-500" : "text-zinc-400")}>{track.tag}</p>
+                    </div>
+                  </div>
+                  <EngineMedia item={track} browserDark={browserDark} />
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Dropped files */}
         {playlist.length > 0 && (
