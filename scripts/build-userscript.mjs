@@ -83,7 +83,7 @@ const engineSource = enginePath ? readFileSync(enginePath, "utf8") : null;
 // Tampermonkey updates the userscript when ONLY the userscript template
 // changes (the extension's own version stays untouched). Bump this whenever
 // the template is edited without a matching manifest bump.
-const USERSCRIPT_REVISION = 20;
+const USERSCRIPT_REVISION = 21;
 const checkOnly = process.argv.includes("--check");
 
 let version = "7.1.0";
@@ -133,10 +133,17 @@ const chromeMarker = "/* --- Preview-only chrome";
 const chromeAt = css.indexOf(chromeMarker);
 if (chromeAt !== -1) css = css.slice(0, chromeAt).trimEnd() + "\n";
 
+// Emit a multi-line array of JSON-stringified lines so the embedded engine
+// and CSS stay human-readable (one source line per generated line) instead of
+// a single 170 KB JSON string, which Greasy Fork flags as minified code.
+function linesToArray(text) {
+    return "[\n" + text.split("\n").map(line => "        " + JSON.stringify(line)).join(",\n") + "\n    ].join(\"\\n\")";
+}
+
 const out = template
     .replaceAll("__VERSION__", version)
-    .replace('"__ENGINE_SOURCE__"', JSON.stringify(engineSource))
-    .replace('"__POPUP_CSS__"', JSON.stringify(css));
+    .replace('"__ENGINE_SOURCE__"', linesToArray(engineSource))
+    .replace('"__POPUP_CSS__"', linesToArray(css));
 
 if (out.includes("__ENGINE_SOURCE__") || out.includes("__POPUP_CSS__") || out.includes("__VERSION__")) {
     console.error("[userscript] placeholder substitution incomplete");
