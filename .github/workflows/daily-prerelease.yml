@@ -190,7 +190,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Userscript failed node --check." }
 
           Copy-Item -LiteralPath tampermonkey/volume-control.user.js -Destination dist/volume-control.user.js
+          node scripts/minify-userscript.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Userscript minification failed." }
+          Copy-Item -LiteralPath tampermonkey/volume-control.min.user.js -Destination dist/volume-control.min.user.js
           "path=dist/volume-control.user.js" >> $env:GITHUB_OUTPUT
+          "minPath=dist/volume-control.min.user.js" >> $env:GITHUB_OUTPUT
           Write-Host "Staged Tampermonkey userscript for the prerelease."
 
       - name: Extract both prerelease packages for installed-browser checks
@@ -237,6 +241,11 @@ jobs:
               if (-not (Test-Path -LiteralPath $userscript)) { throw "Userscript asset missing at $userscript." }
               $files += (Resolve-Path -LiteralPath $userscript).Path
           }
+          $minified = "${{ steps.userscript.outputs.minPath }}"
+          if ($minified) {
+              if (-not (Test-Path -LiteralPath $minified)) { throw "Minified userscript asset missing at $minified." }
+              $files += (Resolve-Path -LiteralPath $minified).Path
+          }
 
           $files |
             ForEach-Object {
@@ -280,11 +289,17 @@ jobs:
           if ($userscript) {
               $assets += (Resolve-Path -LiteralPath $userscript).Path
           }
+          $minified = "${{ steps.userscript.outputs.minPath }}"
+          if ($minified) {
+              $assets += (Resolve-Path -LiteralPath $minified).Path
+          }
           $assets += (Resolve-Path dist\SHA256SUMS.txt).Path
 
-          $expected = if ($userscript) { 4 } else { 3 }
+          $expected = 3 # Firefox ZIP, Chrome ZIP, SHA256SUMS.txt
+          if ($userscript) { $expected++ }
+          if ($minified) { $expected++ } # userscript + minified userscript
           if ($assets.Count -ne $expected) {
-              throw "Expected Firefox ZIP, Chrome ZIP, $(if ($userscript) {'the userscript, '})and SHA256SUMS.txt before publishing; found $($assets.Count) assets."
+              throw "Expected Firefox ZIP, Chrome ZIP, $(if ($userscript) {'the userscript, '})$(if ($minified) {'the minified userscript, '})and SHA256SUMS.txt before publishing; found $($assets.Count) assets."
           }
 
           gh release create $tag @assets `

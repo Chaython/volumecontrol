@@ -42,6 +42,16 @@ test('UI remains visible, retries failed early mounts, and keeps the fallback po
   assert.match(template, /Could not mount the floating UI/);
 });
 
+test('minified userscript keeps header, parses, and is smaller than unminified', () => {
+  const minified = readFileSync(new URL('../tampermonkey/volume-control.min.user.js', import.meta.url), 'utf8');
+  assert.match(minified, /^\/\/ ==UserScript==/);
+  assert.match(minified, /\/\/ ==\/UserScript==/);
+  assert.match(minified, /@version\s+\d+(?:\.\d+){1,3}/);
+  assert.match(minified, /function handleBridgeMessage\(event\)/);
+  assert.ok(minified.length < generated.length, 'minified should be smaller than unminified');
+  new Script(minified, { filename: 'volume-control.min.user.js' });
+});
+
 test('generated userscript has no unresolved build placeholders and parses', () => {
   assert.doesNotMatch(generated, /__ENGINE_SOURCE__|__POPUP_CSS__|__VERSION__/);
   assert.match(generated, /@version\s+\d+(?:\.\d+){1,3}/);

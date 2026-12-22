@@ -156,6 +156,16 @@ jobs:
           if (-not $text.Contains("function handleBridgeMessage(event)")) { throw "Userscript does not embed the page-audio-hook engine." }
           Copy-Item -LiteralPath tampermonkey/volume-control.user.js -Destination dist/volume-control.user.js
 
+      - name: Minify and stage Tampermonkey userscript
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          node scripts/minify-userscript.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Userscript minification failed." }
+          Copy-Item -LiteralPath tampermonkey/volume-control.min.user.js -Destination dist/volume-control.min.user.js
+          node --check dist/volume-control.min.user.js
+          if ($LASTEXITCODE -ne 0) { throw "Minified userscript failed node --check." }
+
       - name: Create source archive and SHA-256 checksums
         shell: pwsh
         run: |
@@ -183,6 +193,7 @@ jobs:
             dist/SHA256SUMS.txt
             dist/manifest.json
             dist/volume-control.user.js
+            dist/volume-control.min.user.js
           if-no-files-found: error
           retention-days: 7
 
@@ -308,7 +319,8 @@ jobs:
               "dist/volume-control-chrome-v$version.zip",
               "dist/source-v$version.zip",
               "dist/SHA256SUMS.txt",
-              "dist/volume-control.user.js"
+              "dist/volume-control.user.js",
+              "dist/volume-control.min.user.js"
           )
           gh release upload $tag @assets --repo "$env:GITHUB_REPOSITORY" --clobber
           if ($LASTEXITCODE -ne 0) { throw "Could not upload all release assets." }
