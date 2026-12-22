@@ -680,7 +680,10 @@
         normalizerEnabled: resolveNormalizerEnabled(PAGE_URL)
     };
     var remembered = !!(siteSettings && siteSettings.remember);
-    var engineRestriction = '';      // hook aggregate: '' | 'restricted' | 'cross-origin'
+    var localEngineRestriction = ''; // this frame's hook verdict: '' | 'restricted' | 'cross-origin'
+    var restrictionFromBridge = false;
+    var engineRestriction = '';      // aggregate (local + active child frames)
+    var childFrameRestrictions = []; // [{ source: Window, restriction: 'restricted' | 'cross-origin' }]
     var meter = { peakDb: -Infinity, normalizerGainDb: 0 };
     var meterListeners = [];
 
@@ -719,21 +722,77 @@
         if (reason === 'cross-origin' && effectiveDebugConfig().forceCorsCapture) return true;
         return false;
     }
-    function currentLimitation() {
-        // The MAIN-world hook can report only 'restricted'/'cross-origin'
-        // (route-failed is invisible from the controller). Force native is a
-        // route POLICY, not a capability verdict (cs.js:600-605): it clamps
+    function normalizeRestriction(value) {
+        return value === 'restricted' ? 'restricted'
+            : value === 'cross-origin' ? 'cross-origin' : '';
+    }
+    function restrictionRank(reason) {
+        return reason === 'restricted' ? 2 : reason === 'cross-origin' ? 1 : 0;
+    }
+    function strictestRestriction(a, b) {
+        return restrictionRank(b) > restrictionRank(a) ? b : a;
+    }
+    function readLocalRestrictionFromDataset() {
+        if (restrictionFromBridge) return false;
+        try {
+            var dsRestriction = document.documentElement && document.documentElement.dataset
+                ? (document.documentElement.dataset.vcPageMediaRestriction || '')
+                : '';
+            var normalized = normalizeRestriction(dsRestriction);
+            if (normalized !== localEngineRestriction) {
+                localEngineRestriction = normalized;
+                engineRestriction = getAggregateRestriction();
+                return true;
+            }
+        } catch (e) { /* dataset unreadable — keep last verdict */ }
+        return false;
+    }
+    function pruneAndStrictestChildRestriction() {
+        var strictest = '';
+        var kept = [];
+        for (var i = 0; i < childFrameRestrictions.length; i++) {
+            var entry = childFrameRestrictions[i];
+            var alive = false;
+            try {
+                alive = !!(entry && entry.source && !entry.source.closed && isDirectChildFrame(entry.source));
+            } catch (e) {
+                alive = false;
+            }
+            if (!alive) continue;
+            var r = normalizeRestriction(entry.restriction);
+            if (!r) continue;
+            kept.push({ source: entry.source, restriction: r });
+            strictest = strictestRestriction(strictest, r);
+        }
+        childFrameRestrictions = kept;
+        return strictest;
+    }
+    function getAggregateRestriction() {
+        var localReason = isLimitReasonBypassed(localEngineRestriction) ? '' : localEngineRestriction;
+        return strictestRestriction(localReason, pruneAndStrictestChildRestriction());
+    }
+    function limitationForReason(reason) {
+        // Force native is a route POLICY, not a capability verdict: it clamps
         // maxDb to 0, but a more informative DRM/CORS verdict outranks it.
         // Unknown reasons fall back to BOOST_LIMIT_NOTES.fallback.
-        var reason = isLimitReasonBypassed(engineRestriction) ? '' : engineRestriction;
-        if (!reason && effectiveDebugConfig().debugRouteMode === 'native') reason = 'native-route';
-        if (!reason) return { reason: '', note: '', boostLimited: false, maxDb: MAX_DB };
+        var r = reason || '';
+        if (!r && effectiveDebugConfig().debugRouteMode === 'native') r = 'native-route';
+        if (!r) return { reason: '', note: '', boostLimited: false, maxDb: MAX_DB };
         return {
-            reason: reason,
-            note: BOOST_LIMIT_NOTES[reason] || BOOST_LIMIT_NOTES.fallback,
+            reason: r,
+            note: BOOST_LIMIT_NOTES[r] || BOOST_LIMIT_NOTES.fallback,
             boostLimited: true,
             maxDb: 0
         };
+    }
+    function currentLimitation() {
+        // The MAIN-world hook can report only 'restricted'/'cross-origin'
+        // (route-failed is invisible from the controller). Combine local and
+        // active direct/nested child-frame verdicts so the popup warns and
+        // clamps even when DRM/CORS media lives inside an iframe.
+        readLocalRestrictionFromDataset();
+        engineRestriction = getAggregateRestriction();
+        return limitationForReason(engineRestriction);
     }
     function monoAvailability() {
         // cs.js getMonoAvailability: the native-route policy first, then any
@@ -777,23 +836,220 @@
                     : 'Normalize needs a supported WebAudio route and cannot process this media.';
     }
     function appliedDb() {
-        // The gain actually applied: the requested value clamped by the
-        // current media limitation (cs.js normalizeDbForCurrentMedia).
-        return Math.min(state.dB, currentLimitation().maxDb);
+        // The gain actually applied: the effective requested value (parent
+        // relay state in child frames) clamped by the current limitation.
+        return Math.min(pickRelayAudioState().dB, currentLimitation().maxDb);
     }
 
     // ============================================================= bridge
     var PAGE_BRIDGE_TOKEN = makeToken();
     var engineReady = false;
     var engineReadyPoll = null;
+    var TM_FRAME_SOURCE = 'volume-control-tm-frame-relay';
+    var parentFrameState = null;
+    var parentSyncReceived = false;
+    var parentSyncRetryTimer = null;
+    var parentSyncRetryCount = 0;
+    var PARENT_SYNC_RETRY_DELAYS = [250, 750, 2000];
+    var lastBroadcastRelayKey = '';
+    var lastReportedParentRestriction = null;
+
+    function pickRelayAudioState() {
+        var src = (!IS_TOP_FRAME && parentFrameState) ? parentFrameState : state;
+        return {
+            enabled: Boolean(src.enabled),
+            dB: normalizeDb(src.dB),
+            mono: Boolean(src.mono),
+            muted: Boolean(src.muted),
+            normalizerEnabled: Boolean(src.normalizerEnabled)
+        };
+    }
+
+    function relayStateKey(audio) {
+        if (!audio) return '';
+        return (audio.enabled ? '1' : '0') + '|' +
+            normalizeDb(audio.dB) + '|' +
+            (audio.mono ? '1' : '0') + '|' +
+            (audio.muted ? '1' : '0') + '|' +
+            (audio.normalizerEnabled ? '1' : '0');
+    }
+
+    function parseRelayAudioState(data) {
+        if (!data || typeof data !== 'object') return null;
+        if (typeof data.enabled !== 'boolean') return null;
+        if (typeof data.dB !== 'number' || !Number.isFinite(data.dB)) return null;
+        if (typeof data.mono !== 'boolean') return null;
+        if (typeof data.muted !== 'boolean') return null;
+        if (typeof data.normalizerEnabled !== 'boolean') return null;
+        return {
+            enabled: data.enabled,
+            dB: normalizeDb(data.dB),
+            mono: data.mono,
+            muted: data.muted,
+            normalizerEnabled: data.normalizerEnabled
+        };
+    }
+
+    function isDirectChildFrame(win) {
+        if (!win) return false;
+        try {
+            for (var i = 0; i < window.frames.length; i++) {
+                if (window.frames[i] === win) return true;
+            }
+        } catch (e) { /* ignore */ }
+        return false;
+    }
+
+    function broadcastStateToChildFrames(force) {
+        var payload = pickRelayAudioState();
+        var key = relayStateKey(payload);
+        if (!force && key === lastBroadcastRelayKey) return;
+        lastBroadcastRelayKey = key;
+        var frameCount = 0;
+        try { frameCount = window.frames.length; } catch (e) { frameCount = 0; }
+        if (frameCount <= 0) return;
+        payload.source = TM_FRAME_SOURCE;
+        payload.command = 'syncState';
+        try {
+            for (var i = 0; i < frameCount; i++) {
+                try { window.frames[i].postMessage(payload, '*'); } catch (e) { /* detached/blocked */ }
+            }
+        } catch (e) { /* ignore */ }
+    }
+
+    function clearParentSyncRetry() {
+        if (parentSyncRetryTimer !== null) {
+            clearTimeout(parentSyncRetryTimer);
+            parentSyncRetryTimer = null;
+        }
+    }
+
+    function requestParentFrameState(resetRetries) {
+        if (IS_TOP_FRAME) return;
+        if (resetRetries) {
+            parentSyncRetryCount = 0;
+            clearParentSyncRetry();
+        }
+        try {
+            window.parent.postMessage({
+                source: TM_FRAME_SOURCE,
+                command: 'requestState'
+            }, '*');
+        } catch (e) { /* ignore */ }
+        if (!parentSyncReceived && parentSyncRetryTimer === null && parentSyncRetryCount < PARENT_SYNC_RETRY_DELAYS.length) {
+            var delay = PARENT_SYNC_RETRY_DELAYS[parentSyncRetryCount++];
+            parentSyncRetryTimer = setTimeout(function () {
+                parentSyncRetryTimer = null;
+                if (!parentSyncReceived) requestParentFrameState(false);
+            }, delay);
+        }
+    }
+
+    function reportRestrictionToParent(force) {
+        if (IS_TOP_FRAME || !parentSyncReceived) return;
+        readLocalRestrictionFromDataset();
+        var aggregate = getAggregateRestriction();
+        engineRestriction = aggregate;
+        if (!force && aggregate === lastReportedParentRestriction) return;
+        lastReportedParentRestriction = aggregate;
+        try {
+            window.parent.postMessage({
+                source: TM_FRAME_SOURCE,
+                command: 'reportRestriction',
+                restriction: aggregate
+            }, '*');
+        } catch (e) { /* ignore */ }
+    }
+
+    function sendActionToParent(action, value) {
+        if (IS_TOP_FRAME || !parentFrameState) return false;
+        var payload = {
+            source: TM_FRAME_SOURCE,
+            command: 'frameAction',
+            action: action
+        };
+        if (action === 'bumpVolume') {
+            var delta = Number(value);
+            if (!Number.isFinite(delta)) return false;
+            payload.delta = Math.max(-32, Math.min(32, Math.round(delta)));
+        } else if (action === 'setVolume') {
+            var db = Number(value);
+            if (!Number.isFinite(db)) return false;
+            payload.dB = normalizeDb(db);
+        }
+        try {
+            window.parent.postMessage(payload, '*');
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function handleRelayedFrameAction(data) {
+        if (!data || typeof data.action !== 'string') return;
+        var action = data.action;
+        if (action === 'bumpVolume') {
+            var delta = Number(data.delta);
+            if (!Number.isFinite(delta)) return;
+            delta = Math.max(-32, Math.min(32, Math.round(delta)));
+            if (delta === 0) return;
+            if (!IS_TOP_FRAME) { sendActionToParent('bumpVolume', delta); return; }
+            bumpVolume(delta);
+        } else if (action === 'setVolume') {
+            var db = Number(data.dB);
+            if (!Number.isFinite(db)) return;
+            db = normalizeDb(db);
+            if (!IS_TOP_FRAME) { sendActionToParent('setVolume', db); return; }
+            setVolume(db);
+        } else if (action === 'toggleMute') {
+            if (!IS_TOP_FRAME) { sendActionToParent('toggleMute'); return; }
+            toggleMute();
+        } else if (action === 'toggleMono') {
+            if (!IS_TOP_FRAME) { sendActionToParent('toggleMono'); return; }
+            toggleMono();
+        } else if (action === 'toggleNormalizer') {
+            if (!IS_TOP_FRAME) { sendActionToParent('toggleNormalizer'); return; }
+            toggleNormalizer();
+        }
+    }
+
+    function setChildFrameRestriction(source, rawRestriction) {
+        var next = normalizeRestriction(rawRestriction);
+        var previousAggregate = engineRestriction;
+        var found = false;
+        var kept = [];
+        for (var i = 0; i < childFrameRestrictions.length; i++) {
+            var entry = childFrameRestrictions[i];
+            if (entry.source === source) {
+                found = true;
+                if (next) kept.push({ source: source, restriction: next });
+            } else {
+                kept.push(entry);
+            }
+        }
+        if (!found && next) kept.push({ source: source, restriction: next });
+        childFrameRestrictions = kept;
+        var nextAggregate = getAggregateRestriction();
+        engineRestriction = nextAggregate;
+        if (nextAggregate !== previousAggregate) {
+            // Keep this frame's hook gain aligned with the displayed aggregate
+            // clamp (requested dB stays preserved in state / parentFrameState
+            // and restores automatically once the restricted frame clears).
+            sendState();
+            if (!IS_TOP_FRAME) reportRestrictionToParent(false);
+            notifyUI();
+        }
+    }
 
     function currentState() {
+        var audio = pickRelayAudioState();
+        var clampedDb = Math.min(audio.dB, currentLimitation().maxDb);
         return {
-            enabled: state.enabled,
-            dB: appliedDb(),        // the hook receives the clamped value (cs.js)
-            mono: state.mono,
-            muted: state.muted,
-            normalizerEnabled: state.normalizerEnabled,
+            enabled: audio.enabled,
+            dB: clampedDb,          // hook matches the popup's effective clamp
+            mono: audio.mono,
+            muted: audio.muted,
+            normalizerEnabled: audio.normalizerEnabled,
             normalizerConfig: normalizerConfig,
             debugMode: effectiveDebugConfig().debugMode,
             forceDrmCapture: effectiveDebugConfig().forceDrmCapture,
@@ -802,7 +1058,7 @@
         };
     }
 
-    function sendState() {
+    function sendState(options) {
         try {
             var s = currentState();
             var msg = {
@@ -816,6 +1072,7 @@
             for (var k in s) msg[k] = s[k];
             window.postMessage(msg, '*');
         } catch (e) { /* page tearing down */ }
+        broadcastStateToChildFrames(!!(options && options.forceBroadcast));
     }
 
     function sendHeartbeat() {
@@ -831,8 +1088,47 @@
     }
 
     window.addEventListener('message', function (event) {
-        if (event.source !== window) return;
         var data = event.data;
+        if (data && data.source === TM_FRAME_SOURCE) {
+            // Note: Tampermonkey has no cross-origin runtime messaging channel,
+            // so frame relay uses window.postMessage('*') with strict source
+            // validation and allowlisted non-privileged fields only.
+            if (data.command === 'syncState' && !IS_TOP_FRAME && event.source === window.parent) {
+                var nextAudio = parseRelayAudioState(data);
+                if (!nextAudio) return;
+                var wasReceived = parentSyncReceived;
+                parentSyncReceived = true;
+                clearParentSyncRetry();
+                if (!wasReceived) {
+                    // Flush current restriction only after verifying the parent
+                    // runs this userscript (no pre-sync leakage to other pages).
+                    reportRestrictionToParent(true);
+                }
+                if (wasReceived && parentFrameState && relayStateKey(parentFrameState) === relayStateKey(nextAudio)) {
+                    return;
+                }
+                parentFrameState = nextAudio;
+                sendState();
+                return;
+            }
+            if (data.command === 'requestState' && event.source && isDirectChildFrame(event.source)) {
+                var reply = pickRelayAudioState();
+                reply.source = TM_FRAME_SOURCE;
+                reply.command = 'syncState';
+                try { event.source.postMessage(reply, '*'); } catch (e) { /* detached/blocked */ }
+                return;
+            }
+            if (data.command === 'reportRestriction' && event.source && isDirectChildFrame(event.source)) {
+                setChildFrameRestriction(event.source, data.restriction);
+                return;
+            }
+            if (data.command === 'frameAction' && event.source && isDirectChildFrame(event.source)) {
+                handleRelayedFrameAction(data);
+                return;
+            }
+            return;
+        }
+        if (event.source !== window) return;
         if (!data || data.source !== BRIDGE_TARGET || data.target !== BRIDGE_SOURCE) return;
         if (data.token !== PAGE_BRIDGE_TOKEN) return;
 
@@ -840,6 +1136,10 @@
             engineReady = true;
             if (engineReadyPoll !== null) clearInterval(engineReadyPoll);
             engineReadyPoll = null;
+            if (!IS_TOP_FRAME) {
+                if (!parentSyncReceived) requestParentFrameState(true);
+                else reportRestrictionToParent(true);
+            }
         } else if (data.command === 'requestState') {
             sendState();
             startHeartbeat();
@@ -853,9 +1153,11 @@
             // data; location.href is authoritative (cs.js:2455-2458).
             reevaluateForLocation();
         } else if (data.command === 'pageRestrictionChanged') {
-            engineRestriction = data.restriction === 'restricted' ? 'restricted'
-                : data.restriction === 'cross-origin' ? 'cross-origin' : '';
+            restrictionFromBridge = true;
+            localEngineRestriction = normalizeRestriction(data.restriction);
+            engineRestriction = getAggregateRestriction();
             sendState();       // the applied gain may need re-clamping
+            if (!IS_TOP_FRAME) reportRestrictionToParent(false);
             notifyUI();
         } else if (data.command === 'meterUpdate') {
             var peak = Number(data.peakDb);
@@ -999,6 +1301,7 @@
 
     // ============================================================= actions
     function setVolume(db) {
+        if (!IS_TOP_FRAME && parentFrameState) { sendActionToParent('setVolume', db); return; }
         // background.js setVolume: the REQUESTED value is kept (and
         // remembered) even while media limits clamp the applied gain.
         state.dB = normalizeDb(db);
@@ -1007,6 +1310,7 @@
         notifyUI();
     }
     function bumpVolume(delta) {
+        if (!IS_TOP_FRAME && parentFrameState) { sendActionToParent('bumpVolume', delta); return; }
         // background.js volume-up ceiling guard: at a boost-limited ceiling
         // a press must not replace the preserved request with an invisible
         // +1 dB change that only takes effect on later, routable media.
@@ -1017,12 +1321,14 @@
         setVolume(state.dB + delta);
     }
     function toggleMute() {
+        if (!IS_TOP_FRAME && parentFrameState) { sendActionToParent('toggleMute'); return; }
         state.muted = !state.muted;
         persistSite();
         sendState();
         notifyUI();
     }
     function toggleMono() {
+        if (!IS_TOP_FRAME && parentFrameState) { sendActionToParent('toggleMono'); return; }
         // popup.js guards the disabled switch (mono is unavailable while a
         // boost-limit verdict or the native-route policy is active)
         if (!monoAvailability().available) return;
@@ -1032,6 +1338,7 @@
         notifyUI();
     }
     function toggleNormalizer() {
+        if (!IS_TOP_FRAME && parentFrameState) { sendActionToParent('toggleNormalizer'); return; }
         // The preference stays valid even while unavailable (popup.js keeps
         // it stored/checked); only changes are blocked.
         if (!normalizerAvailability().available) return;
@@ -1149,6 +1456,12 @@
             JSON.stringify(debugDefaults) === JSON.stringify(next.debugDefaults) &&
             JSON.stringify(siteDebug) === JSON.stringify(next.siteDebug);
         if (unchanged) return;
+        var policyChanged =
+            JSON.stringify(lists) !== JSON.stringify(nextLists) ||
+            excluded !== next.excluded ||
+            JSON.stringify(normalizerConfig) !== JSON.stringify(next.config) ||
+            JSON.stringify(debugDefaults) !== JSON.stringify(next.debugDefaults) ||
+            JSON.stringify(siteDebug) !== JSON.stringify(next.siteDebug);
         lists = nextLists;
         siteSettingsKey = resolved.key;
         siteSettings = entry;
@@ -1161,7 +1474,7 @@
         debugDefaults = next.debugDefaults;
         siteDebug = next.siteDebug;
         applyDebugHighlight(effectiveDebugConfig().debugMode);
-        sendState();
+        if (IS_TOP_FRAME || !parentFrameState || policyChanged) sendState();
         notifyUI();
     }
 
@@ -2060,15 +2373,12 @@
 
         // ---- refresh (badge + controls) ---------------------------------------
         function refresh() {
-            // Re-read the hook's published aggregate directly: the extension's
-            // cs.js does the same on every query, so a pageRestrictionChanged
-            // publish lost before the bridge token was adopted still clamps
-            // the slider here (the template alone never re-checked the DOM).
-            try {
-                var dsRestriction = document.documentElement.dataset.vcPageMediaRestriction || '';
-                engineRestriction = dsRestriction === 'restricted' ? 'restricted'
-                    : dsRestriction === 'cross-origin' ? 'cross-origin' : '';
-            } catch (e) { /* dataset unreadable — keep last verdict */ }
+            // Re-read the hook's published aggregate directly without losing
+            // restrictions reported upward by active child iframes.
+            var prevRestriction = engineRestriction;
+            readLocalRestrictionFromDataset();
+            engineRestriction = getAggregateRestriction();
+            if (engineRestriction !== prevRestriction) sendState();
             var active = state.enabled;
             var m = maxDb();
             var shown = displayDb();
@@ -2645,6 +2955,7 @@
 
     // ============================================================= boot
     bootEngine();
+    requestParentFrameState();
     // cross-tab live sync: register the storage watchers now and re-scan
     // periodically — GM_addValueChangeListener registers per key, and
     // vc-site:/vc-normalizer:/vc-debug: keys created in other tabs after

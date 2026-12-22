@@ -229,7 +229,7 @@ test('handshake flow: setState with handshake:true answers hookReady exactly onc
     vm.runInContext(hookSource, sandbox, { filename: 'page-audio-hook.js' });
     const handleBridgeMessage = messageListeners[0];
 
-    handleBridgeMessage(setStateEvent(win, { handshake: true, managedAttrName: 'vcManagedTest1' }));
+    handleBridgeMessage(setStateEvent(win, { handshake: true }));
     const ready = posted.filter(m => m.command === 'hookReady');
     assert.equal(ready.length, 1, 'hook answers the handshake with hookReady');
     assert.equal(ready[0].source, BRIDGE_TARGET, 'hookReady is addressed back to the content script');
@@ -249,17 +249,33 @@ test('handshake flow: setState with handshake:true answers hookReady exactly onc
         'cross-realm spoofed messages are ignored');
 });
 
-test('hook adopts the session-random managed attribute name from setState', () => {
+test('hook uses a fixed managed attribute name shared with cs.js', () => {
     const { sandbox, win, messageListeners } = createPageSandbox();
     vm.runInContext(hookSource, sandbox, { filename: 'page-audio-hook.js' });
     const handleBridgeMessage = messageListeners[0];
 
-    // No crash, no marking before the name arrives.
     handleBridgeMessage(setStateEvent(win, { handshake: true }));
-    handleBridgeMessage(setStateEvent(win, { handshake: true, managedAttrName: 'not a name!' }));
-    handleBridgeMessage(setStateEvent(win, { handshake: true, managedAttrName: 'vcManagedOk123' }));
-    // The name itself must not leak into any world-visible global.
+    assert.match(hookSource, /const MANAGED_ATTR_NAME = "vcManaged"/);
     assert.deepEqual(Object.getOwnPropertyNames(win).filter(k => k.startsWith('vcManaged')), []);
+});
+
+test('C1: active bridge rejects mismatched handshake takeover', () => {
+    const { sandbox, win, messageListeners, posted } = createPageSandbox();
+    vm.runInContext(hookSource, sandbox, { filename: 'page-audio-hook.js' });
+    const handleBridgeMessage = messageListeners[0];
+
+    handleBridgeMessage(setStateEvent(win, { handshake: true, token: 'real-token-123456' }));
+    assert.equal(posted.filter(m => m.command === 'hookReady').length, 1);
+
+    // A page script forging handshake:true with a different token while active
+    // must NOT replace bridgeToken (requestState would echo the forged token).
+    handleBridgeMessage(setStateEvent(win, { handshake: true, token: 'forged-token-999' }));
+    handleBridgeMessage({
+        source: win,
+        data: { source: BRIDGE_SOURCE, target: BRIDGE_TARGET, token: 'forged-token-999', command: 'heartbeat' }
+    });
+    assert.equal(posted.filter(m => m.command === 'hookReady').length, 1);
+    assert.equal(posted.filter(m => m.token === 'forged-token-999').length, 0);
 });
 
 // ---- 7. C1 bridge-hardening: page scripts cannot forge cs messages -----
@@ -277,7 +293,7 @@ test('C1: forged setState with a long token but no valid handshake is rejected',
     // The forged message did not adopt the token or lock the bridge: a fresh
     // valid handshake still answers hookReady.
     handleBridgeMessage(setStateEvent(win, {
-        handshake: true, managedAttrName: 'vcManagedRecover1', token: 'real-token-abcdef'
+        handshake: true, token: 'real-token-abcdef'
     }));
     const ready = posted.filter(m => m.command === 'hookReady');
     assert.equal(ready.length, 1, 'valid handshake still answers hookReady after a forged message');
@@ -294,7 +310,7 @@ test('C1: forceDrmCapture from an unvalidated sender is ignored', () => {
     }));
     // Unvalidated: rejected, token not adopted, no lockout.
     handleBridgeMessage(setStateEvent(win, {
-        handshake: true, managedAttrName: 'vcManagedRecover2', token: 'real-token-abcdef'
+        handshake: true, token: 'real-token-abcdef'
     }));
     const ready = posted.filter(m => m.command === 'hookReady');
     assert.equal(ready.length, 1, 'valid handshake still answers after an unvalidated forceDrmCapture');
@@ -305,7 +321,7 @@ test('C1: legitimate handshake adopts and answers hookReady exactly once', () =>
     vm.runInContext(hookSource, sandbox, { filename: 'page-audio-hook.js' });
     const handleBridgeMessage = messageListeners[0];
 
-    handleBridgeMessage(setStateEvent(win, { handshake: true, managedAttrName: 'vcManagedLegit1' }));
+    handleBridgeMessage(setStateEvent(win, { handshake: true }));
     const ready = posted.filter(m => m.command === 'hookReady');
     assert.equal(ready.length, 1, 'legitimate handshake answers hookReady exactly once');
     assert.equal(ready[0].token, 't'.repeat(32), 'hookReady carries the adopted bridge token');
@@ -320,7 +336,7 @@ test('C1: after an unvalidated message, a fresh valid handshake re-adopts (recov
     // (it has no valid handshake shape), so it cannot poison or lock the bridge.
     handleBridgeMessage(setStateEvent(win, { token: 'token-b', dB: 5, enabled: true, mono: false, muted: false }));
     // A fresh valid handshake with the real token must still adopt and answer hookReady.
-    handleBridgeMessage(setStateEvent(win, { handshake: true, managedAttrName: 'vcManagedRecover', token: 'token-a' }));
+    handleBridgeMessage(setStateEvent(win, { handshake: true, token: 'token-a' }));
     assert.equal(posted.filter(m => m.command === 'hookReady').length, 1, 'fresh valid handshake adopts after an unvalidated message');
 });
 
@@ -328,23 +344,18 @@ test('C1: after an unvalidated message, a fresh valid handshake re-adopts (recov
 //      executed without a full browser; the functional tests above cover
 //      everything reachable from the sandbox)
 
-test('hook internals: contexts counted, dead clause gone, no static managed attr', () => {
+test('hook internals: contexts counted, dead clause gone, fixed managed attr', () => {
     assert.doesNotMatch(hookSource, /graphs\.size/, 'WeakMap.size clause must be gone');
     assert.match(hookSource, /contexts\.size > 0/, 'live context count drives hasAudioActivity');
-    assert.doesNotMatch(hookSource, /vcPageAudioManaged/, 'static managed attribute fingerprint removed');
-    assert.doesNotMatch(hookSource, /MEDIA_MANAGED_ATTR/, 'old constant removed');
-    assert.match(hookSource, /markMediaElementManaged/, 'managed marking goes through the randomized name');
+    assert.match(hookSource, /const MANAGED_ATTR_NAME = "vcManaged"/, 'fixed managed attr name');
+    assert.match(hookSource, /markMediaElementManaged/, 'managed marking goes through MANAGED_ATTR_NAME');
 });
 
-test('cs.js/hook wire shape: handshake, managedAttrName, hookReady handler agree', () => {
+test('cs.js/hook wire shape: handshake, fixed managed attr, hookReady handler agree', () => {
     assert.match(csSource, /handshake: true/, 'content script sends the handshake');
-    assert.match(csSource, /managedAttrName: PAGE_AUDIO_MANAGED_ATTR/, 'content script announces the attr name');
-    assert.match(csSource, /"vcManaged" \+/, 'managed attribute name is session-random');
+    assert.match(csSource, /const PAGE_AUDIO_MANAGED_ATTR = "vcManaged"/, 'content script uses fixed managed attr');
     assert.match(csSource, /data\.command === "hookReady"/, 'content script consumes hookReady');
-    // Field-name consistency across the bridge (a rename on one side only
-    // would silently break the race check).
-    assert.match(hookSource, /data\.managedAttrName/);
-    assert.match(csSource, /managedAttrName/);
+    assert.doesNotMatch(csSource, /managedAttrName:/, 'cs.js no longer sends managedAttrName');
 });
 
 test('userscript template ships the same linear matcher and suffix policy', () => {
@@ -362,20 +373,16 @@ test('userscript template ships the same linear matcher and suffix policy', () =
 // cleanup or observe map membership. The unconditional bookkeeping delete is
 // pinned at source level instead. See review/FIX-M2.md for the test decision.
 
-test('hook internals: cleanupTrackedMediaElement unconditionally deletes the mediaRoutes entry', () => {
+test('hook internals: cleanupTrackedMediaElement preserves mediaRoutes for replay', () => {
     const start = hookSource.indexOf('function cleanupTrackedMediaElement');
     const end = hookSource.indexOf('\n    function ', start + 1);
     assert.ok(start !== -1 && end !== -1, 'cleanupTrackedMediaElement must exist');
     const body = hookSource.slice(start, end);
 
-    // The tracking-map bookkeeping delete must run for every route kind
-    // (MediaElementSource routes included), not only under the mediaStream
-    // guard that resetDirectMediaStreamRoute keeps.
-    assert.match(body, /mediaRoutes\.delete\(element\)/,
-        'cleanupTrackedMediaElement must delete the mediaRoutes entry');
-    const head = body.slice(0, body.indexOf('mediaRoutes.delete(element)'));
-    assert.ok(!/sourceKind/.test(head),
-        'mediaRoutes.delete must not be mediaStream-guarded in cleanup');
+    // MediaElementSourceNode can only be created once per element, and
+    // mediaRoutes is a WeakMap. Deleting it here silences replay after sweep.
+    assert.doesNotMatch(body, /mediaRoutes\.delete\(element\)/,
+        'cleanupTrackedMediaElement must not delete the mediaRoutes entry');
 
     // The mediaStream-specific delete stays guarded where it belongs.
     const resetStart = hookSource.indexOf('function resetDirectMediaStreamRoute');
@@ -436,6 +443,10 @@ test('hook internals: clearMediaKeys is patched and clears vcEmeKeysAttached', (
     // Patch is flagged like setMediaKeys; setMediaKeys itself is untouched.
     assert.match(hookSource, /__volumeControlClearMediaKeysPatched/,
         'clearMediaKeys patch must be flagged');
+    assert.match(hookSource, /proto\.clearMediaKeys = nativeClearMediaKeys/,
+        'restorePatchedPageApis must restore clearMediaKeys');
+    assert.match(hookSource, /deletePatchMarker\(proto, "__volumeControlClearMediaKeysPatched"\)/,
+        'restorePatchedPageApis must clear the clearMediaKeys patch marker');
     assert.match(hookSource, /function patchedSetMediaKeys\(mediaKeys\)/,
         'setMediaKeys patch must remain intact');
     assert.match(hookSource, /updateEmeKeysAttachedMarker\(el, mediaKeys\)/,
@@ -498,45 +509,31 @@ test('hook internals: route/unroute destination passes purge closed-context entr
 // and cleared only by the full teardown in stopMaintenanceTimers. Its
 // restore-on-timeout semantics are unchanged. See review/FIX-M13.md.
 
-test('hook internals: heartbeat watchdog is independent of audio activity (M13)', () => {
+test('hook internals: heartbeat watchdog stays active on idle connected tabs for reload recovery', () => {
     const smtStart = hookSource.indexOf('function startMaintenanceTimers');
     const smtEnd = hookSource.indexOf('\n    function ', smtStart + 1);
     assert.ok(smtStart !== -1 && smtEnd !== -1, 'startMaintenanceTimers must exist');
     const smtBody = hookSource.slice(smtStart, smtEnd);
 
-    // A dedicated watchdog timer id is declared alongside the other timer ids.
     assert.match(hookSource, /let heartbeatWatchdogId = null/,
         'heartbeatWatchdogId declared with the other timer ids');
-
-    // The watchdog is ensured before the idle early-return so it keeps
-    // running while the page is silent.
     assert.match(smtBody, /ensureHeartbeatWatchdog\(\)/,
         'startMaintenanceTimers ensures the heartbeat watchdog');
     assert.ok(smtBody.indexOf('ensureHeartbeatWatchdog()') < smtBody.indexOf('stopPeriodicMaintenanceTimers()'),
-        'watchdog arranged before the idle stopPeriodicMaintenanceTimers early-return');
+        'watchdog starts before the hasAudioActivity() guard so idle tabs recover on extension reload');
 
-    // The watchdog is not one of the stoppable maintenance timers.
-    const arrayStart = smtBody.indexOf('maintenanceTimerIds = [');
-    const arrayEnd = smtBody.indexOf('];', arrayStart);
-    assert.ok(arrayStart !== -1 && arrayEnd !== -1, 'maintenanceTimerIds array must exist');
-    const arrayBody = smtBody.slice(arrayStart, arrayEnd + 2);
-    assert.ok(!arrayBody.includes('restoreNativeBehavior') && !arrayBody.includes('heartbeatWatchdogId'),
-        'heartbeat watchdog must not be in maintenanceTimerIds (stopped when idle)');
-
-    // The idle stop does not clear the watchdog; the full teardown does.
     const sptStart = hookSource.indexOf('function stopPeriodicMaintenanceTimers');
     const sptEnd = hookSource.indexOf('\n    function ', sptStart + 1);
     assert.ok(sptStart !== -1 && sptEnd !== -1, 'stopPeriodicMaintenanceTimers must exist');
     assert.ok(!hookSource.slice(sptStart, sptEnd).includes('heartbeatWatchdogId'),
-        'stopPeriodicMaintenanceTimers must not clear the idle watchdog');
+        'stopPeriodicMaintenanceTimers leaves the watchdog running while connected');
 
     const teardownStart = hookSource.indexOf('function stopMaintenanceTimers');
     const teardownEnd = hookSource.indexOf('\n    function ', teardownStart + 1);
     assert.ok(teardownStart !== -1 && teardownEnd !== -1, 'stopMaintenanceTimers must exist');
     assert.match(hookSource.slice(teardownStart, teardownEnd), /heartbeatWatchdogId/,
-        'stopMaintenanceTimers clears the dedicated watchdog on teardown');
+        'stopMaintenanceTimers clears the watchdog on teardown');
 
-    // Watchdog semantics unchanged: restoreNativeBehavior on heartbeat timeout.
     assert.match(hookSource, /Date\.now\(\) - lastHeartbeat > HEARTBEAT_TIMEOUT_MS/,
         'watchdog still restores native behavior on heartbeat timeout');
 });

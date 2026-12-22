@@ -1442,7 +1442,7 @@ test('MAIN hook preflights early WebAudio but restores page APIs on exclusion', 
     assert.match(source, /function restorePatchedPageApis\(\)/);
     assert.match(source, /if \(!state\.enabled\) restorePatchedPageApis\(\)/);
     assert.match(source, /bridgeToken = null/);
-    assert.match(source, /data\.command !== "setState" && data\.command !== "heartbeat"/);
+    assert.match(source, /if \(!isHandshake \|\| state\.extensionActive\) return;/);
 });
 
 test('fallback routing preserves native site volume and invalidates new restriction reasons', () => {

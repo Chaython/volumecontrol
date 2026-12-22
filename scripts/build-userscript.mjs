@@ -83,7 +83,8 @@ const engineSource = enginePath ? readFileSync(enginePath, "utf8") : null;
 // Tampermonkey updates the userscript when ONLY the userscript template
 // changes (the extension's own version stays untouched). Bump this whenever
 // the template is edited without a matching manifest bump.
-const USERSCRIPT_REVISION = 17;
+const USERSCRIPT_REVISION = 20;
+const checkOnly = process.argv.includes("--check");
 
 let version = "7.1.0";
 let manifestVersion = null;
@@ -140,6 +141,24 @@ const out = template
 if (out.includes("__ENGINE_SOURCE__") || out.includes("__POPUP_CSS__") || out.includes("__VERSION__")) {
     console.error("[userscript] placeholder substitution incomplete");
     process.exit(1);
+}
+
+if (checkOnly) {
+    const failures = [];
+    for (const target of [outRoot, outWebsite]) {
+        if (!existsSync(target)) {
+            failures.push(`missing artifact: ${target}`);
+        } else if (readFileSync(target, "utf8") !== out) {
+            failures.push(`stale artifact: ${target}`);
+        }
+    }
+    if (failures.length > 0) {
+        for (const msg of failures) console.error(`[userscript] ${msg}`);
+        console.error("[userscript] run `node scripts/build-userscript.mjs` to rebuild.");
+        process.exit(1);
+    }
+    console.log(`[userscript] check OK — v${version} (${(out.length / 1024).toFixed(1)} KB)`);
+    process.exit(0);
 }
 
 mkdirSync(dirname(outRoot), { recursive: true });

@@ -38,7 +38,7 @@ function harness() {
         },
         storage: {
             local: {
-                get: (keys) => Promise.resolve({ ...storageData, ...keys }),
+                get: (keys) => Promise.resolve({ ...keys, ...storageData }),
                 set: (obj) => { setCalls.push(obj); Object.assign(storageData, obj); return Promise.resolve(); }
             }
         }
@@ -121,4 +121,18 @@ test("removeWhitelist with invalid input returns invalid-entry", async () => {
     const rem = await invoke(capturedListener, { type: 'removeWhitelist', entry: '' });
     assert.equal(rem.ok, false);
     assert.equal(rem.reason, 'invalid-entry');
+});
+
+test("removeBlocklist and removeWhitelist also remove legacy raw stored entries", async () => {
+    const { capturedListener, storageData } = harness();
+    storageData.fqdns = ['www.example.com', 'keep.example.com'];
+    storageData.whitelist = ['HTTPS://WWW.Example.COM/Watch?v=1', 'keep.example.com/ok'];
+
+    const remBlock = await invoke(capturedListener, { type: 'removeBlocklist', entry: 'www.example.com' });
+    assert.equal(remBlock.ok, true);
+    assert.equal(JSON.stringify(storageData.fqdns), JSON.stringify(['keep.example.com']));
+
+    const remWhite = await invoke(capturedListener, { type: 'removeWhitelist', entry: 'HTTPS://WWW.Example.COM/Watch?v=1' });
+    assert.equal(remWhite.ok, true);
+    assert.equal(JSON.stringify(storageData.whitelist), JSON.stringify(['keep.example.com/ok']));
 });
