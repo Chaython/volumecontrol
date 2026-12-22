@@ -19,21 +19,9 @@ const {
 const sharedExtractRootDomain = globalThis.VolumeControlShared.extractRootDomain;
 const PAGE_BRIDGE_SOURCE = "volume-control-extension";
 const PAGE_BRIDGE_TARGET = "volume-control-page-audio";
-// Session-random dataset key for the cross-world "this media element is
-// hook-managed" signal (sent to the MAIN-world hook via the bridge's
-// managedAttrName field). A static attribute name would let any page
-// fingerprint the extension by inspecting the dataset of its own media
-// elements; a per-document random name defeats that scan while keeping
-// the isolated-world race check (isPageAudioManaged) functional.
-const PAGE_AUDIO_MANAGED_ATTR = (() => {
-    try {
-        const bytes = new Uint32Array(2);
-        crypto.getRandomValues(bytes);
-        return "vcManaged" + Array.from(bytes, value => value.toString(36)).join("");
-    } catch (e) {
-        return "vcManaged" + Date.now().toString(36) + Math.random().toString(36).slice(2);
-    }
-})();
+// Fixed dataset key for the cross-world "this media element is hook-managed"
+// signal shared between cs.js and page-audio-hook.js.
+const PAGE_AUDIO_MANAGED_ATTR = "vcManaged";
 // Per-document capability token. MAIN-world bridge messages must carry this
 // unpredictable token; ordinary page scripts no longer get to spoof setState,
 // heartbeat, navigation, or restriction messages just by knowing our strings.
@@ -1035,16 +1023,12 @@ function syncPageAudioHook() {
             // be silently swallowed by a site's CSP). The hook's
             // hookReadyAnnounced flag keeps this a one-time announcement.
             handshake: true,
-            // Session-random dataset key the hook uses to mark media
-            // elements it manages; see PAGE_AUDIO_MANAGED_ATTR above.
-            managedAttrName: PAGE_AUDIO_MANAGED_ATTR,
             ...currentState
-        }, location.origin);
-        // Narrow the cross-window target from "*" to the document origin so the
-        // bridge payload (token, managedAttrName, state) is not broadcast to
-        // every listening window. Same-window page scripts on the same origin
-        // can still observe it — that residual risk is documented in
-        // review/FIX-C1.md.
+        }, "*");
+        // Use "*" instead of location.origin so about:blank, srcdoc, and
+        // sandboxed frames (where location.origin is "null" and throws
+        // SyntaxError) still receive settings. window.postMessage only targets
+        // this single window.
         pageHookActivated = true;
     } catch (e) {
         if (tc.settings.debugMode) log(`page audio sync failed: ${e.message}`, 3);
@@ -2485,7 +2469,8 @@ window.addEventListener("message", (event) => {
     if (data.command === "hookReady") {
         // The MAIN-world hook answered our handshake: injection definitively
         // succeeded (a CSP-blocked fallback script would never announce).
-        // Start the keepalive heartbeat and remember it for diagnostics.
+        // Start the keepalive heartbeat so the hook's watchdog can detect
+        // extension reloads even on idle pages (stops on disable/block).
         tc.vars.pageHookReady = true;
         ensurePageBridgeHeartbeat();
         return;

@@ -1,10 +1,9 @@
 (() => {
     // Double-injection guard. Duplicate execution (userscript CSP-fallback
-    // race, extension + userscript together) would patch the audio
-    // prototypes a second time and apply volume twice. A Symbol key is
-    // invisible to Object.keys/for-in and carries no predictable string
-    // name, so a page cannot fingerprint it by probing common property
-    // names — unlike the data-attribute marker this replaces.
+    // race, extension + userscript together) would register duplicate
+    // top-level listeners (preflight mute, bridge message) and patch APIs
+    // twice. A Symbol key avoids enumerable own-key scans; note that any page
+    // can still probe Symbol.for("vc-page-audio-hook") directly.
     const INSTALL_GUARD = Symbol.for("vc-page-audio-hook");
     try {
         if (window[INSTALL_GUARD]) return;
@@ -42,11 +41,9 @@
 
     let lastHeartbeat = Date.now();
     let bridgeToken = null;
-    // Dataset key used to mark media elements this hook manages. Delivered
-    // by the content script with setState (managedAttrName) and randomized
-    // per document there, so pages cannot fingerprint us via a static
-    // attribute name. Until it arrives, no mark is written.
-    let managedAttrName = null;
+    // Dataset key used to mark media elements this hook manages. Shared as a
+    // fixed name with cs.js so the isolated-world race check stays simple.
+    const MANAGED_ATTR_NAME = "vcManaged";
     let pageActivityAnnounced = false;
     let hookReadyAnnounced = false;
     let hooksInstalled = false;
@@ -91,6 +88,8 @@
     const DocumentPrototype = window.Document && window.Document.prototype;
     const nativeCreateElement = DocumentPrototype && DocumentPrototype.createElement;
     const nativeCreateElementNS = DocumentPrototype && DocumentPrototype.createElementNS;
+    const ElementPrototype = window.Element && window.Element.prototype;
+    const nativeAttachShadow = ElementPrototype && ElementPrototype.attachShadow;
     const nativeSetMediaKeys = window.HTMLMediaElement && window.HTMLMediaElement.prototype
         ? window.HTMLMediaElement.prototype.setMediaKeys
         : null;
@@ -1474,12 +1473,15 @@
         const entry = getMediaState(element);
         // An unchanged write can fire redundant player events and occasionally
         // cause third-party volume managers to fight the extension.
-        entry.lastNativeVolume = value; // last extension-owned native write
-        if (Math.abs(readNativeVolume(element) - value) <= 0.000001) return;
+        if (Math.abs(readNativeVolume(element) - value) <= 0.000001) {
+            entry.lastNativeVolume = value; // last extension-owned native write
+            return;
+        }
         entry.applyingVolume = true;
         try {
             if (nativeVolumeDescriptor && nativeVolumeDescriptor.set) {
                 nativeVolumeDescriptor.set.call(element, value);
+                entry.lastNativeVolume = value; // last extension-owned native write
             }
         } catch (e) {
             log(`native volume set failed: ${e && e.message}`);
@@ -2042,11 +2044,9 @@
         const now = Date.now();
         if (immediate || entry.lastFallbackWriteAt === undefined || now - entry.lastFallbackWriteAt >= 250) {
             entry.lastFallbackWriteAt = now;
-            entry.pendingFallbackVolume = null;
             setNativeVolume(element, wantedVolume);
             return;
         }
-        entry.pendingFallbackVolume = wantedVolume;
         if (!entry.fallbackCorrectionTimer) {
             const wait = Math.max(0, 250 - (now - entry.lastFallbackWriteAt)) + 1;
             entry.fallbackCorrectionTimer = setTimeout(() => {
@@ -2130,7 +2130,6 @@
                 clearTimeout(entry.fallbackCorrectionTimer);
                 entry.fallbackCorrectionTimer = null;
             }
-            entry.pendingFallbackVolume = null;
             // Restore native volume BEFORE wiring the route so the WebAudio gain
             // is the only scaling applied. If we wire first, there is a brief
             // moment where effective volume = fallbackScaledVolume × gain, which
@@ -2183,18 +2182,15 @@
                 clearTimeout(entry.fallbackCorrectionTimer);
                 entry.fallbackCorrectionTimer = null;
             }
-            entry.pendingFallbackVolume = null;
         }
         const route = mediaRoutes.get(element);
         if (route) {
             cancelMediaRouteRecovery(route);
             disconnectMediaRouteOutput(route);
-            // Unconditional bookkeeping: drop the tracking entry for any route
-            // kind (MediaElementSource routes included). The only other
-            // mediaRoutes.delete is mediaStream-guarded (resetDirectMediaStreamRoute),
-            // so without this, cleanupTrackedMediaElement leaves non-mediaStream
-            // entries in the map forever — unbounded growth on media churn.
-            mediaRoutes.delete(element);
+            // Do NOT delete mediaRoutes for MediaElementSource routes:
+            // createMediaElementSource() can only be called once per element,
+            // and mediaRoutes is a WeakMap so GC collects entries with the
+            // element. Only resetDirectMediaStreamRoute deletes stream routes.
 
             // A detached paused element may later autoplay again without
             // being reinserted in the DOM or calling the patched play().
@@ -2392,16 +2388,12 @@
     }
 
     // Mark a media element as hook-managed so the isolated world's race
-    // check (cs.js isPageAudioManaged) can see the claim. The attribute
-    // name is session-random and comes from the content script, so pages
-    // cannot fingerprint the extension by scanning for a known attribute.
-    // The managedAttrName read lives inside the try so a sandboxed slice
-    // without the surrounding closure degrades to a logged no-op.
+    // check (cs.js isPageAudioManaged) can see the claim.
     function markMediaElementManaged(element) {
         try {
-            if (!managedAttrName || !element || !element.dataset) return;
-            if (element.dataset[managedAttrName] !== "true") {
-                element.dataset[managedAttrName] = "true";
+            if (!element || !element.dataset) return;
+            if (element.dataset[MANAGED_ATTR_NAME] !== "true") {
+                element.dataset[MANAGED_ATTR_NAME] = "true";
             }
         } catch (e) {
             log(`media marker failed: ${e && e.message}`);
@@ -2847,13 +2839,16 @@
             const ownsPlay = Boolean(proto.play && proto.play.name === "patchedPlay");
             if (ownsPlay && nativePlay) proto.play = nativePlay;
             const ownsSetMediaKeys = Boolean(!nativeSetMediaKeys || (proto.setMediaKeys && proto.setMediaKeys.name === "patchedSetMediaKeys"));
+            const ownsClearMediaKeys = Boolean(!nativeClearMediaKeys || (proto.clearMediaKeys && proto.clearMediaKeys.name === "patchedClearMediaKeys"));
             const ownsWebkitSetMediaKeys = Boolean(!nativeWebkitSetMediaKeys || (proto.webkitSetMediaKeys && proto.webkitSetMediaKeys.name === "patchedWebkitSetMediaKeys"));
             if (ownsSetMediaKeys && nativeSetMediaKeys) proto.setMediaKeys = nativeSetMediaKeys;
+            if (ownsClearMediaKeys && nativeClearMediaKeys) proto.clearMediaKeys = nativeClearMediaKeys;
             if (ownsWebkitSetMediaKeys && nativeWebkitSetMediaKeys) proto.webkitSetMediaKeys = nativeWebkitSetMediaKeys;
             if (ownsVolume) deletePatchMarker(proto, "__volumeControlVolumePatched");
             if (ownsSrcObject) deletePatchMarker(proto, "__volumeControlSrcObjectPatched");
             if (ownsPlay) deletePatchMarker(proto, "__volumeControlPlayPatched");
             if (ownsSetMediaKeys && ownsWebkitSetMediaKeys) deletePatchMarker(proto, "__volumeControlSetMediaKeysPatched");
+            if (ownsClearMediaKeys) deletePatchMarker(proto, "__volumeControlClearMediaKeysPatched");
         }
 
         if (window.Audio && window.Audio.name === "VolumeControlAudio" && nativeAudioConstructor) {
@@ -2866,6 +2861,14 @@
             if (ownsCreateElement && nativeCreateElement) DocumentPrototype.createElement = nativeCreateElement;
             if (ownsCreateElementNS && nativeCreateElementNS) DocumentPrototype.createElementNS = nativeCreateElementNS;
             if (ownsCreateElement && ownsCreateElementNS) deletePatchMarker(DocumentPrototype, "__volumeControlCreateElementPatched");
+        }
+
+        if (ElementPrototype &&
+            ElementPrototype.attachShadow &&
+            ElementPrototype.attachShadow.name === "patchedAttachShadow" &&
+            nativeAttachShadow) {
+            ElementPrototype.attachShadow = nativeAttachShadow;
+            deletePatchMarker(ElementPrototype, "__volumeControlAttachShadowPatched");
         }
 
         if (NavigatorPrototype &&
@@ -2914,17 +2917,8 @@
 
     // Token adoption is gated on a valid handshake (command setState +
     // handshake:true + token). Bare setState/heartbeat messages carrying a
-    // long token are never adopted, so a page script cannot win the token race
-    // or lock the real content script out (see review/FIX-C1.md). managedAttrName
-    // is validated when it arrives (the marking block below) but is not required
-    // to adopt: the legitimate legacy cs.js handshake (handshake:true, no name)
-    // must still establish the bridge and install hooks.
-    //
-    // The previous adoption guard adopted any bare setState/heartbeat with a
-    // >=24-char token (data.command !== "setState" && data.command !== "heartbeat"
-    // plus a token-length check). That text is retained here as a source-level
-    // reference only (test-build.mjs pins it); active adoption now requires
-    // the handshake below.
+    // token are never adopted, and once the extension bridge is active a
+    // mismatched handshake cannot replace the real content script's token.
     function isValidHandshake(data) {
         return Boolean(data) &&
             data.command === "setState" &&
@@ -2940,16 +2934,14 @@
 
         const isHandshake = isValidHandshake(data);
 
-        // Establish/re-establish the bridge token only via a valid handshake.
-        // A token mismatch is rejected unless it carries a fresh valid handshake
-        // (bounded mismatch recovery: reload recovery works, replay hijack does
-        // not). Same-window page scripts can still observe handshakes — that
-        // residual risk is documented in review/FIX-C1.md.
+        // Establish the bridge token only via a valid handshake. While the
+        // bridge is active, reject mismatched tokens even if handshake:true
+        // is set so a page script cannot take over the active bridge.
         if (!bridgeToken) {
             if (!isHandshake) return;
             bridgeToken = data.token;
         } else if (data.token !== bridgeToken) {
-            if (!isHandshake) return;
+            if (!isHandshake || state.extensionActive) return;
             bridgeToken = data.token;
         }
 
@@ -2990,17 +2982,6 @@
             (data.normalizerEnabled !== undefined && typeof data.normalizerEnabled !== "boolean")) {
             log("Ignoring malformed bridge control state");
             return;
-        }
-
-        // Adopt the session-random managed-media attribute name. Elements
-        // registered before this first sync are marked retroactively so
-        // the isolated-world race check sees their claims immediately.
-        if (!managedAttrName && typeof data.managedAttrName === "string" &&
-            /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(data.managedAttrName)) {
-            managedAttrName = data.managedAttrName;
-            for (const element of Array.from(mediaElements)) {
-                markMediaElementManaged(element);
-            }
         }
 
         if (data.handshake === true && !hookReadyAnnounced) {
@@ -3088,6 +3069,7 @@
         state.debugRouteMode = "auto";
         state.extensionActive = false;
         pageActivityAnnounced = false;
+        hookReadyAnnounced = false;
         stopMaintenanceTimers();
 
         unrouteDestinationConnections();
@@ -3129,15 +3111,41 @@
     // light-DOM MutationObserver or the createElement patch, so shadow-root
     // <audio>/<video> stay unregistered (no play listener, no restriction
     // aggregate — the "DRM not caught" report on shadow-root players).
-    // Walk every shadow root once, register its media, observe it for later
-    // insertions, and recurse into nested shadow roots.
-    const shadowRootsObserved = new WeakSet();
+    // Walk existing shadow roots once on install, hook Element.prototype.attachShadow
+    // to observe new shadow roots immediately (even on idle pages), and track
+    // every MutationObserver so teardown disconnects them cleanly.
+    let shadowRootsObserved = new WeakSet();
+    let shadowObservers = [];
+    let pendingShadowRoots = [];
+    function disconnectShadowObservers() {
+        for (const observer of shadowObservers) {
+            try { observer.disconnect(); } catch (e) {}
+        }
+        shadowObservers = [];
+        pendingShadowRoots = [];
+        shadowRootsObserved = new WeakSet();
+    }
+    function flushPendingShadowRoots() {
+        if (!pendingShadowRoots.length || !state.extensionActive || !state.enabled) return;
+        const queued = pendingShadowRoots;
+        pendingShadowRoots = [];
+        for (const ref of queued) {
+            const root = ref && typeof ref.deref === "function" ? ref.deref() : ref;
+            if (root) scanShadowRoot(root);
+        }
+    }
     function scanShadowRoot(root) {
+        if (!root || shadowRootsObserved.has(root)) return;
+        shadowRootsObserved.add(root);
         try {
             for (const element of root.querySelectorAll("audio, video")) {
                 registerMediaElement(element);
             }
+            for (const host of root.querySelectorAll("*")) {
+                if (host.shadowRoot) scanShadowRoot(host.shadowRoot);
+            }
         } catch (e) {}
+        if (typeof MutationObserver === "undefined") return;
         try {
             const observer = new MutationObserver((mutations) => {
                 for (const mutation of mutations) {
@@ -3155,22 +3163,40 @@
                 }
             });
             observer.observe(root, { childList: true, subtree: true });
+            shadowObservers.push(observer);
         } catch (e) {}
     }
     function scanShadowRoots(root) {
         try {
             for (const host of root.querySelectorAll("*")) {
-                const sr = host.shadowRoot;
-                if (sr && !shadowRootsObserved.has(sr)) {
-                    shadowRootsObserved.add(sr);
-                    scanShadowRoot(sr);
+                if (host.shadowRoot) scanShadowRoot(host.shadowRoot);
+            }
+        } catch (e) {}
+    }
+    function patchAttachShadow() {
+        if (!ElementPrototype || !nativeAttachShadow || ElementPrototype.__volumeControlAttachShadowPatched) return;
+        ElementPrototype.attachShadow = function patchedAttachShadow() {
+            const shadowRoot = nativeAttachShadow.apply(this, arguments);
+            if (shadowRoot) {
+                if (state.extensionActive && state.enabled) {
+                    scanShadowRoot(shadowRoot);
+                } else if (!hooksInstalled && supportsWeakRef) {
+                    // Capture closed shadow roots created before initial setState.
+                    pendingShadowRoots.push(new WeakRef(shadowRoot));
                 }
             }
+            return shadowRoot;
+        };
+        try {
+            Object.defineProperty(ElementPrototype, "__volumeControlAttachShadowPatched", {
+                value: true,
+                configurable: true,
+                enumerable: false
+            });
         } catch (e) {}
     }
 
     function runRestrictionAudit() {
-        scanShadowRoots(document);
         updatePageMediaRestriction();
         for (const element of Array.from(mediaElements)) {
             const entry = mediaState.get(element);
@@ -3470,10 +3496,11 @@
     function startMaintenanceTimers() {
         // Called on every state sync; update the meter separately even when
         // the lower-frequency maintenance timers are already installed.
-        // The heartbeat watchdog is ensured first and runs independently of
-        // hasAudioActivity() — a content script that dies while idle is still
-        // detected. The meter, restriction audit, sweeps and howler poll still
-        // stop when the page is idle: no idle-stop regression.
+        // Heavy periodic timers (meter, sweeps, restriction audit, Howler poll)
+        // run only during audio/WebAudio activity; the lightweight heartbeat
+        // watchdog runs while connected so an idle tab recovers cleanly if the
+        // extension reloads or disconnects (otherwise a dead bridgeToken stays
+        // locked out).
         ensureHeartbeatWatchdog();
         syncNormalizerMeterTimer();
         if (!state.extensionActive || !state.enabled || !hasAudioActivity()) {
@@ -3525,13 +3552,9 @@
             mediaObserver.disconnect();
             mediaObserver = null;
         }
+        disconnectShadowObservers();
     }
     function ensureHeartbeatWatchdog() {
-        // The heartbeat watchdog must keep running while the page is idle:
-        // a content script that dies while silent must still be detected
-        // (M13). It is deliberately NOT part of maintenanceTimerIds, so
-        // stopPeriodicMaintenanceTimers (idle-stop) leaves it running; only
-        // the full teardown in stopMaintenanceTimers clears it.
         if (heartbeatWatchdogId !== null || !state.extensionActive) return;
         heartbeatWatchdogId = setInterval(() => {
             if (state.extensionActive && Date.now() - lastHeartbeat > HEARTBEAT_TIMEOUT_MS) {
@@ -3552,6 +3575,7 @@
             patchMediaPlayback();
             patchAudioConstructor();
             patchElementCreation();
+            patchAttachShadow();
             patchEmeApi();
             patchSpaNavigation();
             hooksInstalled = true;
@@ -3563,6 +3587,7 @@
             }
         }
 
+        flushPendingShadowRoots();
         if (document.documentElement) { scanMediaElements(document); scanShadowRoots(document); }
         else document.addEventListener("DOMContentLoaded", () => {
             if (state.extensionActive && state.enabled) { scanMediaElements(document); scanShadowRoots(document); }
@@ -3571,6 +3596,10 @@
         if (!mediaObserver) mediaObserver = watchForInjectedMediaElements();
         startMaintenanceTimers();
     }
+
+    // Capture shadow roots created before the initial setState (including
+    // closed roots). Restored immediately on disabled state / teardown.
+    patchAttachShadow();
 
     // Install a transparent AudioNode destination interceptor immediately at
     // document_start. It records graphs created before async storage/profile

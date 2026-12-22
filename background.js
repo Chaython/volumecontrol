@@ -279,9 +279,10 @@ function mutateAccessLists(mutation = {}) {
         }
 
         if (type === "removeBlocklist") {
-            const entry = normalizeBlocklistEntryInput(mutation.entry);
-            if (!entry) return { ok: false, reason: "invalid-entry" };
-            fqdns = fqdns.filter(e => e !== entry);
+            const raw = String(mutation.entry ?? "").trim();
+            if (!raw) return { ok: false, reason: "invalid-entry" };
+            const entry = normalizeBlocklistEntryInput(raw);
+            fqdns = fqdns.filter(e => e !== raw && (!entry || e !== entry));
             return save();
         }
 
@@ -294,9 +295,10 @@ function mutateAccessLists(mutation = {}) {
         }
 
         if (type === "removeWhitelist") {
-            const entry = normalizeSiteSettingsEntryInput(mutation.entry, { includeQuery: true });
-            if (!entry) return { ok: false, reason: "invalid-entry" };
-            whitelist = whitelist.filter(e => e !== entry);
+            const raw = String(mutation.entry ?? "").trim();
+            if (!raw) return { ok: false, reason: "invalid-entry" };
+            const entry = normalizeSiteSettingsEntryInput(raw, { includeQuery: true });
+            whitelist = whitelist.filter(e => e !== raw && (!entry || e !== entry));
             return save();
         }
 
