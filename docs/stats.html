@@ -41,8 +41,8 @@ function bars(id,labelId,items) {
 }
 async function fetchStatsSnapshot(){
  const candidates=[
-  new URL("stats.json",window.location.href).href,
-  "https://raw.githubusercontent.com/Chaython/volumecontrol/master/docs/stats.json"
+  "https://raw.githubusercontent.com/Chaython/volumecontrol/master/docs/stats.json",
+  new URL("stats.json",window.location.href).href
  ];
  let lastError=null;
  for(const url of candidates){
