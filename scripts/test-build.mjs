@@ -4844,9 +4844,9 @@ test('Tampermonkey drag implementation, published copies, and update revision st
     }
     assert.ok(versionOrder >= 0,
         `canonical userscript version (${publishedVersion}) must not be older than the template-generated version (${generatedVersion})`);
-    const embeddedEngineMatch = userscript.match(/var ENGINE_SOURCE = ("(?:\\.|[^"\\])*");/);
+    const embeddedEngineMatch = userscript.match(/var ENGINE_SOURCE = (\[(?:\\.|[^\\])*?\])\.join\("\\n"\);/);
     assert.ok(embeddedEngineMatch, 'generated userscript must contain a serialized audio engine');
-    const embeddedEngine = JSON.parse(embeddedEngineMatch[1]);
+    const embeddedEngine = eval(embeddedEngineMatch[1]).join("\n");
     // Windows checkouts may convert repository LF files to CRLF while the
     // generated JSON string retains the builder's original line endings.
     // Compare source content with checkout-only newline conversion removed.
