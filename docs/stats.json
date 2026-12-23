@@ -1,15 +1,15 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-22T15:58:31.680Z",
+  "generatedAt": "2026-12-23T15:52:38.755Z",
   "repository": "Chaython/volumecontrol",
   "firefox": {
     "status": "available",
     "addonName": {
       "en-CA": "Volume Control [Boost volume]"
     },
-    "averageDailyUsers": 82677,
-    "weeklyDownloads": 3270,
-    "rating": 3.8349,
+    "averageDailyUsers": 82498,
+    "weeklyDownloads": 3317,
+    "rating": 3.8433,
     "url": "https://addons.mozilla.org/en-US/firefox/addon/volume-control-boost-volume/"
   },
   "edge": {
@@ -32,11 +32,6 @@
     "traffic": {
       "status": "available",
       "views": [
-        {
-          "timestamp": "2026-12-08T00:00:00Z",
-          "count": 4,
-          "uniques": 4
-        },
         {
           "timestamp": "2026-12-09T00:00:00Z",
           "count": 10,
@@ -101,16 +96,16 @@
           "timestamp": "2026-12-21T00:00:00Z",
           "count": 8,
           "uniques": 8
+        },
+        {
+          "timestamp": "2026-12-22T00:00:00Z",
+          "count": 25,
+          "uniques": 12
         }
       ],
-      "totalViews": 118,
-      "uniqueVisitors": 80,
+      "totalViews": 139,
+      "uniqueVisitors": 87,
       "clones": [
-        {
-          "timestamp": "2026-12-08T00:00:00Z",
-          "count": 144,
-          "uniques": 58
-        },
         {
           "timestamp": "2026-12-09T00:00:00Z",
           "count": 183,
@@ -175,10 +170,15 @@
           "timestamp": "2026-12-21T00:00:00Z",
           "count": 52,
           "uniques": 23
+        },
+        {
+          "timestamp": "2026-12-22T00:00:00Z",
+          "count": 97,
+          "uniques": 40
         }
       ],
-      "totalClones": 564,
-      "uniqueCloners": 253,
+      "totalClones": 517,
+      "uniqueCloners": 232,
       "referrers": [
         {
           "referrer": "Google",
@@ -194,6 +194,11 @@
           "referrer": "prod.outgoing.prod.webservices.mozgcp.net",
           "count": 4,
           "uniques": 3
+        },
+        {
+          "referrer": "chatgpt.com",
+          "count": 3,
+          "uniques": 2
         },
         {
           "referrer": "search.brave.com",
