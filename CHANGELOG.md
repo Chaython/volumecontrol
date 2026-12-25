@@ -52,6 +52,7 @@
 
 - Expanded CI across supported Node versions with scheduled browser checks, and added a userscript freshness gate plus EME/DRM playback simulation tests (including a Gecko key-detach lifecycle test).
 - Restored daily prereleases with the userscript asset and pinned the build toolchain; fixed the Chromium extension-worker discovery and functional-smoke options-page launch.
+- Revived the stale managed-attr regression suite (scripts/test-managed-attr-race.mjs): re-derived its harness tests against the current fixed-name design (cs.js and the hook share the vcManaged attribute, hostile managedAttrName values are never adopted, DRM elements stay unrouted) and wired it back into npm test.
 
 ## V7.0 — First stable release with audio normalization (October 2026)
 

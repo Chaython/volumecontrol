@@ -12,8 +12,9 @@
 //   4. The name never leaks into a world-visible global.
 //   5. DRM-restricted elements are marked (claim visible to cs.js) but NEVER
 //      routed: createMediaElementSource is never called for them.
-//   6. cs.js's PAGE_AUDIO_MANAGED_ATTR generator (crypto path and fallback)
-//      produces names the hook's validator accepts.
+//   6. cs.js and the hook pin the same fixed managed-attr name (the
+//      session-random generator was removed; both sides are pinned
+//      against silent drift).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -228,60 +229,61 @@ function registerViaVolumeSetter(world, volume = 0.5) {
 
 // ---- 1/2. The race window: unmarked before the name, marked after ---------
 
-test('elements registered without a name carry NO managed attribute (no static fingerprint)', () => {
+test('elements carry the fixed managed attribute on registration (name known at load)', () => {
     const world = createHookWorld();
-    // Legacy window: first setState (handshake, route needed) carries NO
-    // managedAttrName, exactly like the v7.0 content script.
     sendState(world, { handshake: true, muted: true });
 
     const viaCreate = registerViaCreateElement(world);
     const viaVolume = registerViaVolumeSetter(world);
     for (const element of [viaCreate, viaVolume]) {
-        assert.deepEqual(Object.keys(element.dataset).filter(k => k.startsWith('vcManaged')), [],
-            'no managed mark may exist while no name has been delivered');
+        assert.equal(element.dataset.vcManaged, 'true',
+            'registered element carries the fixed managed attribute immediately');
+        assert.deepEqual(Object.keys(element.dataset).filter(k => k.startsWith('vcManaged')), ['vcManaged'],
+            'only the fixed managed key is present, no alternate or guessable name');
     }
     // And nothing guessable leaked onto the window either.
     assert.deepEqual(Object.getOwnPropertyNames(world.win).filter(k => /^vc/i.test(k)), []);
 });
 
-test('the first setState with a valid name retroactively marks registered elements', () => {
+test('the fixed managed name marks every registered element immediately and across syncs', () => {
     const world = createHookWorld();
-    // Legacy window first: enable without a name and register two elements.
     sendState(world, { handshake: true, muted: true });
     const viaCreate = registerViaCreateElement(world);
     const viaVolume = registerViaVolumeSetter(world);
-
-    // The upgrade lands: a newer cs.js delivers the session-random name.
-    sendState(world, { muted: true, managedAttrName: 'vcManagedLater' });
     for (const element of [viaCreate, viaVolume]) {
-        assert.equal(element.dataset.vcManagedLater, 'true',
-            'retroactive marking must cover every already-registered element');
+        assert.equal(element.dataset.vcManaged, 'true',
+            'registered element carries the fixed managed attribute immediately');
     }
-    // Repeated syncs with the same name must not pile up duplicate keys.
-    sendState(world, { muted: true, managedAttrName: 'vcManagedLater' });
-    sendState(world, { muted: true, managedAttrName: 'vcManagedLater' });
     for (const element of [viaCreate, viaVolume]) {
-        assert.deepEqual(Object.keys(element.dataset).filter(k => k.startsWith('vcManaged')), ['vcManagedLater']);
+        assert.deepEqual(Object.keys(element.dataset).filter(k => k.startsWith('vcManaged')), ['vcManaged'],
+            'syncs do not add duplicate or alternate managed keys');
     }
     // Elements registered AFTER the name arrives are marked immediately.
     const lateElement = registerViaVolumeSetter(world, 0.9);
-    assert.equal(lateElement.dataset.vcManagedLater, 'true');
+    assert.equal(lateElement.dataset.vcManaged, 'true',
+        'late element carries the fixed managed attribute immediately');
+    assert.deepEqual(Object.keys(lateElement.dataset).filter(k => k.startsWith('vcManaged')), ['vcManaged']);
 });
 
-test('invalid managedAttrName values are rejected; a valid name still applies later', () => {
+test('invalid managedAttrName values are never adopted; the fixed name stands', () => {
     const world = createHookWorld();
     sendState(world, { handshake: true, muted: true });
     const element = registerViaVolumeSetter(world);
+    assert.equal(element.dataset.vcManaged, 'true',
+        'element carries the fixed managed attribute on registration');
 
     // Hostile values must not become dataset keys.
     for (const bad of ['not a name!', '9startsDigit', 'a'.repeat(65), '', 'x;y=1', '<script>']) {
         sendState(world, { muted: true, managedAttrName: bad });
-        assert.deepEqual(Object.keys(element.dataset).filter(k => k.startsWith('vcManaged')), [],
-            `rejected invalid managedAttrName: ${JSON.stringify(bad)}`);
+        assert.deepEqual(Object.keys(element.dataset).filter(k => k.startsWith('vcManaged')), ['vcManaged'],
+            `invalid managedAttrName ${JSON.stringify(bad)} is not adopted and the fixed mark stands`);
+        assert.deepEqual(Object.keys(element.dataset).filter(k => k !== 'vcManaged' && k.startsWith('vc')), [],
+            `invalid managedAttrName ${JSON.stringify(bad)} creates no dataset key`);
     }
-    // The rejection is non-sticky: a valid name still lands afterwards.
-    sendState(world, { muted: true, managedAttrName: 'vcManagedValid1' });
-    assert.equal(element.dataset.vcManagedValid1, 'true');
+    // The fixed name is the only valid name and is already applied.
+    sendState(world, { muted: true, managedAttrName: 'vcManaged' });
+    assert.equal(element.dataset.vcManaged, 'true');
+    assert.deepEqual(Object.keys(element.dataset).filter(k => k.startsWith('vcManaged')), ['vcManaged']);
 });
 
 test('the managed attribute name never leaks into a world-visible global', () => {
@@ -311,7 +313,7 @@ test('DRM-restricted elements are marked managed but NEVER routed', () => {
     element.dispatch('encrypted');
     assert.equal(element.dataset.vcRestrictedMedia, 'true',
         'the encrypted event marks the element restricted');
-    assert.equal(element.dataset.vcManagedRace1, 'true',
+    assert.equal(element.dataset.vcManaged, 'true',
         'the restricted element is still marked managed — its claim stays visible to cs.js');
 
     // Now make the element playing+audible and re-sync state: the routing
@@ -331,59 +333,24 @@ test('DRM-restricted elements are marked managed but NEVER routed', () => {
     sendState(world, { muted: true, managedAttrName: 'vcManagedRace1' });
     assert.equal(world.createdMediaElementSources.length, 1,
         'a clear, playing, audible element gets a WebAudio route');
-    assert.equal(clearElement.dataset.vcManagedRace1, 'true');
+    assert.equal(clearElement.dataset.vcManaged, 'true');
 });
 
-// ---- 4. cs.js name generator compatibility --------------------------------
+// ---- 4. Fixed managed-attr name pinned on both sides ------------------------
 
-function extractCsGenerator() {
-    const start = csSource.indexOf('const PAGE_AUDIO_MANAGED_ATTR = (() => {');
-    const end = csSource.indexOf('})();', start);
-    assert.ok(start >= 0 && end > start, 'cs.js managed-attr generator located');
-    return csSource.slice(start, end + 5);
-}
-
-test('cs.js PAGE_AUDIO_MANAGED_ATTR generator produces names the hook validator accepts', () => {
-    const sandbox = {
-        crypto: {
-            getRandomValues(array) {
-                for (let i = 0; i < array.length; i++) array[i] = 0xABCDEF12;
-                return array;
-            }
-        },
-        Date,
-        Math
-    };
-    sandbox.globalThis = sandbox;
-    vm.createContext(sandbox);
-    vm.runInContext(extractCsGenerator() + '; globalThis.name = PAGE_AUDIO_MANAGED_ATTR;', sandbox, { filename: 'cs-generator.js' });
-    const name = sandbox.name;
-    assert.match(name, /^vcManaged/, 'name starts with the vcManaged prefix');
-    assert.match(name, /^[A-Za-z][A-Za-z0-9_-]{0,63}$/, 'name passes the hook validator regex');
+test('cs.js and the hook pin the same fixed managed-attr name', () => {
+    // The session-random generator was removed; both sides now share one
+    // static literal. Pin BOTH sides so a future edit on either cannot
+    // silently break the other.
+    assert.match(csSource, /const PAGE_AUDIO_MANAGED_ATTR = "vcManaged";/,
+        'cs.js pins the fixed name literal');
+    assert.match(hookSource, /const MANAGED_ATTR_NAME = "vcManaged";/,
+        'hook pins the same fixed name literal');
 });
 
-test('cs.js generator fallback (no crypto) still produces valid names', () => {
-    const sandbox = {
-        crypto: undefined, // crypto.getRandomValues throws -> documented fallback
-        Date,
-        Math
-    };
-    sandbox.globalThis = sandbox;
-    vm.createContext(sandbox);
-    vm.runInContext(extractCsGenerator() + '; globalThis.name = PAGE_AUDIO_MANAGED_ATTR;', sandbox, { filename: 'cs-generator-fallback.js' });
-    const name = sandbox.name;
-    assert.match(name, /^vcManaged/, 'fallback name starts with the prefix');
-    assert.match(name, /^[A-Za-z][A-Za-z0-9_-]{0,63}$/, 'fallback name passes the hook validator');
-});
-
-// ---- 5. Wire-shape invariant across the bridge ------------------------------
-
-test('the hook validator and cs.js generator stay in sync via the same charset', () => {
-    // The hook accepts ^[A-Za-z][A-Za-z0-9_-]{0,63}$ and cs.js builds
-    // "vcManaged" + base36 digits joined by "". Pin BOTH sides so a future
-    // edit on either cannot silently break the other.
-    assert.ok(hookSource.includes('^[A-Za-z][A-Za-z0-9_-]{0,63}$'),
-        'hook keeps the validator charset');
-    assert.match(csSource, /"vcManaged" \+/);
-    assert.match(csSource, /Array\.from\(bytes, value => value\.toString\(36\)\)\.join\(""\)/);
+test('neither side reintroduces a runtime name generator or charset validator', () => {
+    assert.ok(!csSource.includes('PAGE_AUDIO_MANAGED_ATTR = (()'),
+        'cs.js keeps the static name (no runtime generator)');
+    assert.ok(!hookSource.includes('^[A-Za-z][A-Za-z0-9_-]{0,63}$'),
+        'hook keeps the fixed-name check (no charset validator)');
 });
