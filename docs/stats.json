@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-24T15:46:43.604Z",
+  "generatedAt": "2026-12-25T15:50:48.696Z",
   "repository": "Chaython/volumecontrol",
   "firefox": {
     "status": "available",
     "addonName": {
       "en-CA": "Volume Control [Boost volume]"
     },
-    "averageDailyUsers": 82296,
-    "weeklyDownloads": 3453,
+    "averageDailyUsers": 82036,
+    "weeklyDownloads": 3678,
     "rating": 3.8433,
     "url": "https://addons.mozilla.org/en-US/firefox/addon/volume-control-boost-volume/"
   },
@@ -32,16 +32,6 @@
     "traffic": {
       "status": "available",
       "views": [
-        {
-          "timestamp": "2026-12-09T00:00:00Z",
-          "count": 10,
-          "uniques": 9
-        },
-        {
-          "timestamp": "2026-12-10T00:00:00Z",
-          "count": 5,
-          "uniques": 5
-        },
         {
           "timestamp": "2026-12-11T00:00:00Z",
           "count": 15,
@@ -101,21 +91,21 @@
           "timestamp": "2026-12-22T00:00:00Z",
           "count": 25,
           "uniques": 12
+        },
+        {
+          "timestamp": "2026-12-23T00:00:00Z",
+          "count": 10,
+          "uniques": 8
+        },
+        {
+          "timestamp": "2026-12-24T00:00:00Z",
+          "count": 8,
+          "uniques": 6
         }
       ],
-      "totalViews": 139,
-      "uniqueVisitors": 87,
+      "totalViews": 142,
+      "uniqueVisitors": 86,
       "clones": [
-        {
-          "timestamp": "2026-12-09T00:00:00Z",
-          "count": 183,
-          "uniques": 84
-        },
-        {
-          "timestamp": "2026-12-10T00:00:00Z",
-          "count": 5,
-          "uniques": 4
-        },
         {
           "timestamp": "2026-12-11T00:00:00Z",
           "count": 12,
@@ -175,20 +165,30 @@
           "timestamp": "2026-12-22T00:00:00Z",
           "count": 97,
           "uniques": 40
+        },
+        {
+          "timestamp": "2026-12-23T00:00:00Z",
+          "count": 10,
+          "uniques": 8
+        },
+        {
+          "timestamp": "2026-12-24T00:00:00Z",
+          "count": 23,
+          "uniques": 14
         }
       ],
-      "totalClones": 517,
-      "uniqueCloners": 232,
+      "totalClones": 362,
+      "uniqueCloners": 165,
       "referrers": [
         {
           "referrer": "Google",
-          "count": 18,
-          "uniques": 14
+          "count": 16,
+          "uniques": 12
         },
         {
           "referrer": "github.com",
-          "count": 4,
-          "uniques": 3
+          "count": 5,
+          "uniques": 4
         },
         {
           "referrer": "prod.outgoing.prod.webservices.mozgcp.net",
@@ -196,13 +196,18 @@
           "uniques": 3
         },
         {
+          "referrer": "search.brave.com",
+          "count": 4,
+          "uniques": 2
+        },
+        {
           "referrer": "chatgpt.com",
           "count": 3,
           "uniques": 2
         },
         {
-          "referrer": "search.brave.com",
-          "count": 3,
+          "referrer": "addons.mozilla.org",
+          "count": 1,
           "uniques": 1
         }
       ],
