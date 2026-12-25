@@ -1,14 +1,14 @@
-// Regression tests for the managed-media attribute race window (Round 4):
-// the hook can register a media element BEFORE a setState delivers the
-// session-random managedAttrName (the legacy-content-script case: v7.0 cs.js
-// never sends one). These tests pin that window's behavior by running the
-// REAL page-audio-hook.js — the entire production file — in a sandboxed page
-// world with faithful prototype accessors:
-//   1. Elements registered while no name is known carry NO vcManaged* dataset
-//      attribute (a static fingerprint must not reappear).
-//   2. The first setState carrying a valid name retroactively marks every
-//      already-registered element (the race window closes permanently).
-//   3. Invalid names are rejected non-stickily; a later valid name applies.
+// Regression tests for the managed-media attribute (fixed-name era): cs.js
+// and page-audio-hook.js share one static managed-attr name (vcManaged), so
+// the mark is applied at registration and no session name is delivered. These
+// tests pin that behavior by running the REAL page-audio-hook.js — the entire
+// production file — in a sandboxed page world with faithful prototype
+// accessors:
+//   1. Registered elements carry the fixed vcManaged mark immediately, and
+//      only that key (no static fingerprint, no alternate guessable name).
+//   2. The mark is stable across syncs and applies to late elements too.
+//   3. Hostile managedAttrName values are never adopted; the fixed mark
+//      stands regardless.
 //   4. The name never leaks into a world-visible global.
 //   5. DRM-restricted elements are marked (claim visible to cs.js) but NEVER
 //      routed: createMediaElementSource is never called for them.
@@ -227,7 +227,7 @@ function registerViaVolumeSetter(world, volume = 0.5) {
     return element;
 }
 
-// ---- 1/2. The race window: unmarked before the name, marked after ---------
+// ---- 1/2. Fixed-name marking at registration -------------------------------
 
 test('elements carry the fixed managed attribute on registration (name known at load)', () => {
     const world = createHookWorld();
