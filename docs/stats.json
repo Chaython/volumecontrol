@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-25T15:50:48.696Z",
+  "generatedAt": "2026-12-26T14:59:43.552Z",
   "repository": "Chaython/volumecontrol",
   "firefox": {
     "status": "available",
     "addonName": {
       "en-CA": "Volume Control [Boost volume]"
     },
-    "averageDailyUsers": 82036,
-    "weeklyDownloads": 3678,
+    "averageDailyUsers": 81450,
+    "weeklyDownloads": 3777,
     "rating": 3.8433,
     "url": "https://addons.mozilla.org/en-US/firefox/addon/volume-control-boost-volume/"
   },
@@ -32,11 +32,6 @@
     "traffic": {
       "status": "available",
       "views": [
-        {
-          "timestamp": "2026-12-11T00:00:00Z",
-          "count": 15,
-          "uniques": 7
-        },
         {
           "timestamp": "2026-12-12T00:00:00Z",
           "count": 7,
@@ -101,16 +96,16 @@
           "timestamp": "2026-12-24T00:00:00Z",
           "count": 8,
           "uniques": 6
+        },
+        {
+          "timestamp": "2026-12-25T00:00:00Z",
+          "count": 21,
+          "uniques": 13
         }
       ],
-      "totalViews": 142,
-      "uniqueVisitors": 86,
+      "totalViews": 148,
+      "uniqueVisitors": 92,
       "clones": [
-        {
-          "timestamp": "2026-12-11T00:00:00Z",
-          "count": 12,
-          "uniques": 7
-        },
         {
           "timestamp": "2026-12-12T00:00:00Z",
           "count": 9,
@@ -175,6 +170,11 @@
           "timestamp": "2026-12-24T00:00:00Z",
           "count": 23,
           "uniques": 14
+        },
+        {
+          "timestamp": "2026-12-25T00:00:00Z",
+          "count": 12,
+          "uniques": 8
         }
       ],
       "totalClones": 362,
@@ -182,8 +182,8 @@
       "referrers": [
         {
           "referrer": "Google",
-          "count": 16,
-          "uniques": 12
+          "count": 14,
+          "uniques": 10
         },
         {
           "referrer": "github.com",
@@ -204,6 +204,11 @@
           "referrer": "chatgpt.com",
           "count": 3,
           "uniques": 2
+        },
+        {
+          "referrer": "DuckDuckGo",
+          "count": 1,
+          "uniques": 1
         },
         {
           "referrer": "addons.mozilla.org",
