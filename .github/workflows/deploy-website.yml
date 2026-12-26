@@ -11,7 +11,10 @@ on:
       - "page-audio-hook.js"
       - "manifest.json"
       - "tampermonkey/**"
+      - "package.json"
+      - "package-lock.json"
       - "scripts/build-userscript.mjs"
+      - "scripts/minify-userscript.mjs"
       - "scripts/test-userscript.mjs"
   workflow_dispatch:
 
@@ -48,7 +51,7 @@ jobs:
           cp -f popup.css website/public/
           sed -i 's|\.\./popup\.css|popup.css|g' website/public/preview.html
 
-      - name: Publish canonical Tampermonkey userscript
+      - name: Verify committed Tampermonkey userscript copies
         run: |
           set -euo pipefail
           canonical="tampermonkey/volume-control.user.js"
@@ -57,17 +60,23 @@ jobs:
             echo "::error::Canonical Tampermonkey userscript is missing or empty: $canonical"
             exit 1
           }
-          mkdir -p "$(dirname "$published")"
-          cp -f "$canonical" "$published"
+          test -s "$published" || {
+            echo "::error::Published Tampermonkey userscript is missing or empty: $published"
+            exit 1
+          }
           cmp -s "$canonical" "$published" || {
             echo "::error::GitHub Pages userscript differs from the canonical Tampermonkey script"
             exit 1
           }
-          echo "[userscript] publishing canonical artifact: $(grep -m1 '^// @version' "$canonical" | sed 's|^// @version[[:space:]]*||')"
+          echo "[userscript] verified committed artifact: $(grep -m1 '^// @version' "$canonical" | sed 's|^// @version[[:space:]]*||')"
+
+      - name: Install userscript verification dependencies
+        run: npm ci
 
       - name: Verify Tampermonkey userscript freshness and tests
         run: |
           node scripts/build-userscript.mjs --check
+          node scripts/minify-userscript.mjs --check
           node --test scripts/test-userscript.mjs
 
       - name: Install dependencies

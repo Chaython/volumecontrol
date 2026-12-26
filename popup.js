@@ -171,7 +171,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const sliderEl = cached.slider;
     const currentDb = sliderEl ? Number(sliderEl.value) : 0;
     const direction = adjustment > 0 ? -1 : 1;
-    const nextDb = normalizeDb(currentDb + direction * WHEEL_STEP_DB);
+    const nextDb = normalizeControlDb(currentDb + direction * WHEEL_STEP_DB);
     if (nextDb === currentDb) return;
 
     e.preventDefault();
@@ -197,6 +197,38 @@ async function listenForEvents() {
   }
 }
 
+// Storage-backed exclusion verdict, used whenever the content script cannot
+// authoritatively answer { status: "active" } (blocked listener, missing
+// content script, or an unanswered message).
+async function checkExclusionFromStorage(tab) {
+    try {
+        // Resolve the live URL: an SPA may have navigated after the tab
+        // snapshot was captured, and this fallback verdict must agree with
+        // updateEnableSwitch's live-URL decision.
+        const tabUrl = (await currentTabUrl(tab)) || tab.url;
+        const domain = extractRootDomain(tabUrl);
+        if (!domain) {
+            showError({ type: "exclusion" });
+            return;
+        }
+        const data = await storageGet({ fqdns: [], whitelist: [], whitelistMode: false, whitelistSeparatedV1: false, siteSettings: {} });
+        let isExcluded = false;
+        let detail = null;
+        if (data.whitelistMode) {
+            const explicitAllowed = (data.whitelist || []).some(entry => isUrlRememberedByEntry(tabUrl, entry));
+            const legacyAllowed = !data.whitelistSeparatedV1 && Boolean(getSiteSettingsKey(data.siteSettings || {}, tabUrl));
+            isExcluded = !(explicitAllowed || legacyAllowed);
+            if (isExcluded) detail = exclusionOverlayDetail(data, tabUrl);
+        } else {
+            detail = exclusionOverlayDetail(data, tabUrl);
+            isExcluded = detail !== null;
+        }
+        if (isExcluded) showError({ type: "exclusion", detail });
+    } catch (e) {
+        showError({ type: "exclusion" });
+    }
+}
+
 function handleTabs(tabs) {
     const currentTab = tabs && tabs[0];
     
@@ -219,37 +251,24 @@ function handleTabs(tabs) {
     // unframed message would race every iframe's instance.
     // v6.15: this message path is now the SECONDARY check. A blocked content
     // script cannot answer (its listener returns early), and Firefox resolves
-    // an unanswered tabs.sendMessage with undefined instead of rejecting —
-    // so this rejection-only fallback never fired there and the popup looked
+    // an unanswered tabs.sendMessage with undefined instead of rejecting -
+    // so a rejection-only fallback never fired there and the popup looked
     // fully functional while doing nothing. The primary verdict is computed
     // directly from storage in updateEnableSwitch (same source of truth the
     // content script uses) on every engine; this path only covers a storage
     // read failure in the popup.
-    tabsSendMessage(currentTab.id, { command: "checkExclusion" }, TOP_FRAME_OPTIONS).catch(async () => {
-        // Content script didn't respond; fall back to storage to decide whether the page is truly excluded.
-        try {
-            const domain = extractRootDomain(currentTab.url);
-            if (!domain) {
-                showError({ type: "exclusion" });
-                return;
-            }
-            const data = await storageGet({ fqdns: [], whitelist: [], whitelistMode: false, whitelistSeparatedV1: false, siteSettings: {} });
-            let isExcluded = false;
-            let detail = null;
-            if (data.whitelistMode) {
-                const explicitAllowed = (data.whitelist || []).some(entry => isUrlRememberedByEntry(currentTab.url, entry));
-                const legacyAllowed = !data.whitelistSeparatedV1 && Boolean(getSiteSettingsKey(data.siteSettings || {}, currentTab.url));
-                isExcluded = !(explicitAllowed || legacyAllowed);
-                if (isExcluded) detail = exclusionOverlayDetail(data, currentTab.url);
-            } else {
-                detail = exclusionOverlayDetail(data, currentTab.url);
-                isExcluded = detail !== null;
-            }
-            if (isExcluded) showError({ type: "exclusion", detail });
-        } catch (e) {
+    tabsSendMessage(currentTab.id, { command: "checkExclusion" }, TOP_FRAME_OPTIONS)
+        .catch(() => null)
+        .then((response) => {
+            // Only an active content script is authoritative; undefined
+            // responses (Firefox unanswered message), missing content scripts,
+            // and errors all fall back to storage.
+            if (response && response.status === "active") return;
+            return checkExclusionFromStorage(currentTab);
+        })
+        .catch(() => {
             showError({ type: "exclusion" });
-        }
-    });
+        });
     
     initializeControls(currentTab);
 }
@@ -257,7 +276,10 @@ function handleTabs(tabs) {
 async function updateEnableSwitch(tab) {
     const checkbox = document.getElementById('enable-checkbox');
     const switchLabel = document.querySelector('label[for="enable-checkbox"]');
-    const domain = extractRootDomain(tab.url);
+    // Resolve the live URL: an SPA may have navigated after the tab snapshot
+    // passed to handleTabs was captured.
+    const tabUrl = (await currentTabUrl(tab)) || tab.url;
+    const domain = extractRootDomain(tabUrl);
     
     if (!domain) {
         if (switchLabel) switchLabel.style.display = 'none';
@@ -270,8 +292,8 @@ async function updateEnableSwitch(tab) {
         const data = await storageGet({ fqdns: [], whitelist: [], whitelistMode: false, whitelistSeparatedV1: false, siteSettings: {} });
 
         if (data.whitelistMode) {
-            const explicitAllowed = (data.whitelist || []).some(entry => isUrlRememberedByEntry(tab.url, entry));
-            const legacyAllowed = !data.whitelistSeparatedV1 && Boolean(getSiteSettingsKey(data.siteSettings || {}, tab.url));
+            const explicitAllowed = (data.whitelist || []).some(entry => isUrlRememberedByEntry(tabUrl, entry));
+            const legacyAllowed = !data.whitelistSeparatedV1 && Boolean(getSiteSettingsKey(data.siteSettings || {}, tabUrl));
             const isAllowed = explicitAllowed || legacyAllowed;
             if (checkbox) checkbox.checked = isAllowed;
             if (switchLabel) {
@@ -280,9 +302,9 @@ async function updateEnableSwitch(tab) {
                     ? "This site is explicitly allowed in whitelist mode."
                     : "This site is not in your whitelist. Turning Active on adds it and reloads the page.";
             }
-            if (!isAllowed) showError({ type: "exclusion", detail: exclusionOverlayDetail(data, tab.url) });
+            if (!isAllowed) showError({ type: "exclusion", detail: exclusionOverlayDetail(data, tabUrl) });
             checkbox.onchange = (e) => {
-                toggleSitePermission(domain, !e.target.checked, tab.id, tab.url);
+                toggleSitePermission(domain, !e.target.checked, tab.id, tabUrl);
             };
             return;
         }
@@ -290,7 +312,7 @@ async function updateEnableSwitch(tab) {
         // Path-aware (issue #69): legacy path entries must not disable the
         // Active switch for the whole domain, and the exclusion state shown
         // here must match what the content script actually enforces.
-        let isExcluded = isUrlBlockedByEntries(tab.url, data.fqdns || []);
+        let isExcluded = isUrlBlockedByEntries(tabUrl, data.fqdns || []);
 
         if (checkbox) checkbox.checked = !isExcluded;
         if (switchLabel) {
@@ -301,18 +323,18 @@ async function updateEnableSwitch(tab) {
                 : "";
         }
 
-        // v6.15: blocklisted site/wildcard — tell the user in the overlay
+        // v6.15: blocklisted site/wildcard - tell the user in the overlay
         // message (like the DRM note does for restricted media), naming the
         // entry that matched. Computed from storage directly so it works on
         // every engine (the checkExclusion message cannot be answered by a
         // blocked content script).
         if (isExcluded) {
-            showError({ type: "exclusion", detail: exclusionOverlayDetail(data, tab.url) });
+            showError({ type: "exclusion", detail: exclusionOverlayDetail(data, tabUrl) });
         }
 
         checkbox.onchange = (e) => {
             const isActive = e.target.checked;
-            toggleSitePermission(domain, !isActive, tab.id, tab.url);
+            toggleSitePermission(domain, !isActive, tab.id, tabUrl);
         };
     } catch (e) {
         handleError(e);
@@ -321,11 +343,15 @@ async function updateEnableSwitch(tab) {
 
 async function toggleSitePermission(domain, shouldExclude, tabId, tabUrl) {
     try {
-        const url = tabUrl || domain;
+        // Resolve the live URL/domain at click time as well: the navigation
+        // can also happen after updateEnableSwitch painted the switch.
+        const liveUrl = await currentTabUrl({ id: tabId });
+        const url = liveUrl || tabUrl || domain;
+        const entry = extractRootDomain(url) || domain || url;
         const result = await mutateAccessLists({
             type: "setSiteActive",
             url,
-            entry: domain || url,
+            entry,
             active: !shouldExclude
         });
         if (!result || !result.ok) throw new Error(result && result.reason ? result.reason : "Could not update site access");
@@ -920,10 +946,7 @@ async function toggleRemember(tab) {
         try {
             const url = await currentTabUrl(tab);
             if (requestGeneration !== rememberRequestGeneration) return;
-            if (cached.rememberUrl && url !== cached.rememberUrl) {
-                await syncRememberContext(tab);
-                return;
-            }
+            if (!url) return;
             const defaultSettingsKey = normalizeSiteSettingsEntryInput(url);
             if (!defaultSettingsKey) return;
 
@@ -931,6 +954,10 @@ async function toggleRemember(tab) {
             // Let it finish before removing the remembered profile.
             await siteSettingsSaveChain;
             if (requestGeneration !== rememberRequestGeneration) return;
+            // An explicit Remember click must apply to the live URL even if
+            // the tab navigated since the popup opened. Keep the save guard in
+            // sync with that URL instead of discarding the user's choice.
+            cached.rememberUrl = url;
             if (rememberEnabled) {
                 await saveSiteSettings(tab);
             } else {
@@ -1111,7 +1138,17 @@ async function initializeControls(tab) {
            cancelPendingVolumeCommit();
            if (textCommitTimer) { clearTimeout(textCommitTimer); textCommitTimer = null; }
            const parsed = parseDbText(volumeText.value);
-            if (parsed !== null) setVolume(parsed, tab);
+            if (parsed !== null) {
+                setVolume(parsed, tab);
+            } else {
+                // Invalid text is never committed; reformat the field from
+                // the currently displayed slider/volume value on blur.
+                const sliderDb = volumeSlider ? Number(volumeSlider.value) : NaN;
+                const fallbackDb = Number.isFinite(sliderDb)
+                    ? sliderDb
+                    : (Number.isFinite(cached.requestedDb) ? cached.requestedDb : 0);
+                setDisplayedVolume(fallbackDb);
+            }
       });
       // Suppress the global keydown-to-slider-focus handler while the user
       // is editing the dB field so arrow keys edit the number, not the slider.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Volume Control — Per-Site Volume Booster
 // @namespace    https://github.com/Chaython/volumecontrol
-// @version      7.1.23
+// @version      7.1.24
 // @description  Real per-site volume control from the Volume Control browser extension: ±32 dB boost, music/adaptive normalizer, mono down-mix and a safety limiter — running the extension's actual page-audio-hook engine on any site.
 // @author       Chaython
 // @license      ISC
@@ -182,8 +182,8 @@
         "    const nativeRequestMediaKeySystemAccess = NavigatorPrototype && NavigatorPrototype.requestMediaKeySystemAccess;",
         "    const MediaKeySystemAccessPrototype = window.MediaKeySystemAccess && window.MediaKeySystemAccess.prototype;",
         "    const nativeCreateMediaKeys = MediaKeySystemAccessPrototype && MediaKeySystemAccessPrototype.createMediaKeys;",
-        "    const nativeHistoryPushState = window.history && window.history.pushState;",
-        "    const nativeHistoryReplaceState = window.history && window.history.replaceState;",
+        "    let previousHistoryPushState = null;",
+        "    let previousHistoryReplaceState = null;",
         "    let spaNavigationNotify = null;",
         "",
         "    function log(msg) {",
@@ -526,12 +526,16 @@
         "            clearTimeout(preflightReleaseTimer);",
         "            preflightReleaseTimer = null;",
         "        }",
+        "        document.removeEventListener(\"play\", preflightPlaybackCapture, true);",
+        "        document.removeEventListener(\"playing\", preflightPlaybackCapture, true);",
         "        for (const element of Array.from(preflightMutedElements)) {",
         "            const desiredMuted = preflightDesiredMuted.has(element)",
         "                ? Boolean(preflightDesiredMuted.get(element))",
         "                : Boolean(preflightOriginalMuted.get(element));",
         "            writeNativeMuted(element, desiredMuted);",
         "            preflightMutedElements.delete(element);",
+        "            preflightOriginalMuted.delete(element);",
+        "            preflightDesiredMuted.delete(element);",
         "        }",
         "        restorePreflightMutedPatch();",
         "    }",
@@ -1868,6 +1872,21 @@
         "        }",
         "    }",
         "",
+        "    function discardStalePositiveNormalizerGain(route) {",
+        "        if (!route) return;",
+        "        // Pause/idle is a playback boundary like seek: discard potentially",
+        "        // loud positive automatic boost, but retain protective attenuation so",
+        "        // resuming loud material cannot briefly jump back to full scale.",
+        "        const retained = Math.min(0, Number(route.normalizerGainDb) || 0);",
+        "        const changed = (Number(route.normalizerGainDb) || 0) > retained ||",
+        "            route.musicLevelState != null ||",
+        "            route.meterPeakDb !== -Infinity;",
+        "        route.normalizerGainDb = retained;",
+        "        route.musicLevelState = null;",
+        "        route.meterPeakDb = -Infinity;",
+        "        if (changed) route.sourceGainResetPending = true;",
+        "    }",
+        "",
         "    function wireMediaRoute(route) {",
         "        if (route.fallbackDirectOnly) {",
         "            // A captured MediaElementSource cannot go back to native audio.",
@@ -2165,6 +2184,9 @@
         "            // The context can still suspend while idle, but source transitions",
         "            // no longer restore an unscaled native volume between playlist items.",
         "            if (existingRoute) {",
+        "                if (state.normalizerEnabled && state.extensionActive && state.enabled) {",
+        "                    discardStalePositiveNormalizerGain(existingRoute);",
+        "                }",
         "                setNativeVolume(element, existingRoute.muteNative ? 0 : entry.baseVolume);",
         "                wireMediaRoute(existingRoute);",
         "                if (existingRoute.muteNative && !existingRoute.outputConnected) {",
@@ -2389,6 +2411,10 @@
         "                // Preserve the graph across pauses/source changes. The idle sweep",
         "                // may suspend the context later, but does not restore full native",
         "                // volume during a playlist transition.",
+        "                const route = mediaRoutes.get(element);",
+        "                if (route && state.normalizerEnabled && state.extensionActive && state.enabled) {",
+        "                    discardStalePositiveNormalizerGain(route);",
+        "                }",
         "                setTimeout(suspendMediaContextIfIdle, 250);",
         "            };",
         "            const applyOnVolumeChange = () => {",
@@ -2873,8 +2899,15 @@
         "        spaNavigationNotify = notify;",
         "",
         "        for (const method of [\"pushState\", \"replaceState\"]) {",
-        "            const original = method === \"pushState\" ? nativeHistoryPushState : nativeHistoryReplaceState;",
+        "            // Chain whatever wrapper is currently installed instead of",
+        "            // replacing it with the captured native method. Page routers and",
+        "            // analytics often wrap history after document_start but before",
+        "            // our async storage handshake enables the hook.",
+        "            const original = history[method];",
         "            if (typeof original !== \"function\") continue;",
+        "            if (original.name === \"patchedHistoryMethod\") continue;",
+        "            if (method === \"pushState\") previousHistoryPushState = original;",
+        "            else previousHistoryReplaceState = original;",
         "            history[method] = function patchedHistoryMethod() {",
         "                // Native History methods require a History receiver. Third-party",
         "                // wrappers can invoke this function with an invalid receiver.",
@@ -2969,8 +3002,10 @@
         "        if (window.history) {",
         "            const ownsPushState = Boolean(window.history.pushState && window.history.pushState.name === \"patchedHistoryMethod\");",
         "            const ownsReplaceState = Boolean(window.history.replaceState && window.history.replaceState.name === \"patchedHistoryMethod\");",
-        "            if (ownsPushState && nativeHistoryPushState) window.history.pushState = nativeHistoryPushState;",
-        "            if (ownsReplaceState && nativeHistoryReplaceState) window.history.replaceState = nativeHistoryReplaceState;",
+        "            if (ownsPushState && previousHistoryPushState) window.history.pushState = previousHistoryPushState;",
+        "            if (ownsReplaceState && previousHistoryReplaceState) window.history.replaceState = previousHistoryReplaceState;",
+        "            if (ownsPushState) previousHistoryPushState = null;",
+        "            if (ownsReplaceState) previousHistoryReplaceState = null;",
         "        }",
         "        if (spaNavigationNotify) {",
         "            window.removeEventListener(\"popstate\", spaNavigationNotify);",
@@ -3016,12 +3051,21 @@
         "        // Establish the bridge token only via a valid handshake. While the",
         "        // bridge is active, reject mismatched tokens even if handshake:true",
         "        // is set so a page script cannot take over the active bridge.",
+        "        let tokenAdopted = false;",
         "        if (!bridgeToken) {",
         "            if (!isHandshake) return;",
         "            bridgeToken = data.token;",
+        "            tokenAdopted = true;",
         "        } else if (data.token !== bridgeToken) {",
         "            if (!isHandshake || state.extensionActive) return;",
         "            bridgeToken = data.token;",
+        "            tokenAdopted = true;",
+        "        }",
+        "        if (tokenAdopted) {",
+        "            // A newly adopted controller cannot have received the restriction",
+        "            // aggregate published under the previous token. Force setState to",
+        "            // republish it below (covers reload/re-handshake recovery).",
+        "            restrictionPublishedWithToken = false;",
         "        }",
         "",
         "        // From here the message is authenticated: its token matches the",
@@ -3124,7 +3168,15 @@
         "        applyStateToGraphs();",
         "        applyStateToMediaElements();",
         "        releasePreflightMediaMute();",
-        "        if (!state.enabled) restorePatchedPageApis();",
+        "        if (!state.enabled) {",
+        "            restorePatchedPageApis();",
+        "            // restorePatchedPageApis() stops maintenance timers, but the",
+        "            // controller is still connected while the extension is",
+        "            // disabled/blocked. Keep the lightweight heartbeat watchdog alive",
+        "            // so a later content-script reload can recover from a stale",
+        "            // bridgeToken instead of rejecting every re-handshake forever.",
+        "            ensureHeartbeatWatchdog();",
+        "        }",
         "        // Re-send the aggregate if it was published before the bridge token",
         "        // was adopted (pre-token publishes are lost and deduped thereafter).",
         "        if (!restrictionPublishedWithToken) updatePageMediaRestriction(true);",
@@ -3183,6 +3235,11 @@
         "",
         "        suspendMediaContextIfIdle();",
         "        restorePatchedPageApis();",
+        "        // Notify a still-live content script (using the old token) before the",
+        "        // bridge token is dropped so it can re-handshake immediately instead",
+        "        // of remaining locked out until some unrelated state change.",
+        "        postToContentScript(\"hookReset\");",
+        "        restrictionPublishedWithToken = false;",
         "        bridgeToken = null;",
         "    }",
         "",
@@ -3511,7 +3568,7 @@
         "            return;",
         "        }",
         "        let peakDb = -Infinity;",
-        "        let gainDb = 0;",
+        "        let gainSum = 0;",
         "        let gainCount = 0;",
         "",
         "        eachTrackedContext((context) => {",
@@ -3520,7 +3577,9 @@
         "            const sample = sampleProcessor(graph);",
         "            if (Number.isFinite(sample.peakDb)) peakDb = Math.max(peakDb, sample.peakDb);",
         "            if (Number.isFinite(sample.gainDb)) {",
-        "                gainDb += sample.gainDb;",
+        "                // Average linear gain, not dB values: mean-of-dB overstates",
+        "                // the combined display when routes differ in level.",
+        "                gainSum += dbToGain(sample.gainDb);",
         "                gainCount++;",
         "            }",
         "        });",
@@ -3531,14 +3590,14 @@
         "            const sample = sampleProcessor(route);",
         "            if (Number.isFinite(sample.peakDb)) peakDb = Math.max(peakDb, sample.peakDb);",
         "            if (Number.isFinite(sample.gainDb)) {",
-        "                gainDb += sample.gainDb;",
+        "                gainSum += dbToGain(sample.gainDb);",
         "                gainCount++;",
         "            }",
         "        }",
         "",
         "        postToContentScript(\"meterUpdate\", {",
         "            peakDb,",
-        "            normalizerGainDb: gainCount ? gainDb / gainCount : 0",
+        "            normalizerGainDb: gainCount ? 20 * Math.log10(gainSum / gainCount) : 0",
         "        });",
         "    }",
         "",
@@ -4229,9 +4288,10 @@
         },
         set: function (key, value) {
             try {
-                if (typeof GM_setValue === 'function') { GM_setValue(key, value); return; }
+                if (typeof GM_setValue === 'function') { GM_setValue(key, value); return true; }
                 localStorage.setItem('vc-tm:' + key, JSON.stringify(value));
-            } catch (e) { /* storage full / blocked — ignore */ }
+                return true;
+            } catch (e) { /* storage full / blocked */ return false; }
         },
         del: function (key) {
             try {
@@ -4343,7 +4403,9 @@
         return merged;
     }
     var lists = loadLists();
-    function persistLists() { store.set(LISTS_KEY, lists); }
+    function persistLists() {
+        try { return store.set(LISTS_KEY, lists) !== false; } catch (e) { return false; }
+    }
 
     // shared.js canonicalizeHostname(): lowercased, trailing dot and a
     // leading "www." stripped except when it is the only label before a
@@ -4775,7 +4837,11 @@
             var normKey = normalizeSiteEntryInput(key, true) || key;
             if (!normMap[normKey]) store.set(NORMALIZER_PREFIX + normKey, { enabled: !!entry.normalizer });
             delete entry.normalizer;
-            if (entry.remember) store.set(SITE_PREFIX + key, entry);
+            var hasRemainingFields = false;
+            for (var field in entry) {
+                if (Object.prototype.hasOwnProperty.call(entry, field)) { hasRemainingFields = true; break; }
+            }
+            if (hasRemainingFields) store.set(SITE_PREFIX + key, entry);
             else store.del(SITE_PREFIX + key);
         }
     })();
@@ -4784,6 +4850,12 @@
     var siteSettingsKey = resolvedSite.key;         // '' when nothing matches
     var siteSettings = resolvedSite.entry;           // {remember, volume, mono, muted}
     var excluded = siteBlockedByLists();
+    function normalizerNumber(value, fallback) {
+        // Preserve explicit zeros (maxBoostDb: 0 is valid); only empty/NaN use the default.
+        if (value == null || (typeof value === 'string' && !value.trim())) return fallback;
+        var n = Number(value);
+        return Number.isFinite(n) ? n : fallback;
+    }
     function loadNormalizerConfig() {
         var cfg = store.get('vc-normalizer-config', null);
         if (!cfg || typeof cfg !== 'object') return DEFAULT_NORMALIZER_CONFIG;
@@ -4791,10 +4863,10 @@
         for (var k in DEFAULT_NORMALIZER_CONFIG) merged[k] = DEFAULT_NORMALIZER_CONFIG[k];
         for (var k2 in cfg) if (k2 in merged) merged[k2] = cfg[k2];
         if (merged.mode !== 'music' && merged.mode !== 'adaptive') merged.mode = 'music';
-        merged.targetDb = Math.max(-30, Math.min(-6, Number(merged.targetDb) || -16));
-        merged.maxBoostDb = Math.max(0, Math.min(24, Number(merged.maxBoostDb) || 12));
-        merged.ceilingDb = Math.max(-6, Math.min(-0.1, Number(merged.ceilingDb) || -1));
-        merged.responseMs = Math.max(100, Math.min(3000, Number(merged.responseMs) || 600));
+        merged.targetDb = Math.max(-30, Math.min(-6, normalizerNumber(merged.targetDb, -16)));
+        merged.maxBoostDb = Math.max(0, Math.min(24, normalizerNumber(merged.maxBoostDb, 12)));
+        merged.ceilingDb = Math.max(-6, Math.min(-0.1, normalizerNumber(merged.ceilingDb, -1)));
+        merged.responseMs = Math.max(100, Math.min(3000, normalizerNumber(merged.responseMs, 600)));
         return merged;
     }
     var normalizerConfig = loadNormalizerConfig();
@@ -5275,10 +5347,20 @@
             engineReady = true;
             if (engineReadyPoll !== null) clearInterval(engineReadyPoll);
             engineReadyPoll = null;
+            // Keep the hook's heartbeat watchdog alive on idle pages too;
+            // without this it restores native audio after its 10s timeout.
+            startHeartbeat();
             if (!IS_TOP_FRAME) {
                 if (!parentSyncReceived) requestParentFrameState(true);
                 else reportRestrictionToParent(true);
             }
+        } else if (data.command === 'hookReset') {
+            // The hook watchdog reset its bridge token. Re-handshake with
+            // current state immediately so controls resume without waiting
+            // for the next user action or storage change.
+            engineReady = false;
+            sendState();
+            startHeartbeat();
         } else if (data.command === 'requestState') {
             sendState();
             startHeartbeat();
@@ -5493,6 +5575,7 @@
     function toggleRemember() {
         remembered = !remembered;
         persistSite();          // writes the profile, or deletes it (removeForUrl)
+        sendState();
         notifyUI();
     }
     function toggleActive() {
@@ -5519,16 +5602,38 @@
         sendState();
         notifyUI();
     }
+    function deleteMatchingStoredProfiles(prefix, url) {
+        // Delete every stored profile in this prefix that can govern the page:
+        // all matching entries (broad domain entries plus narrower path/query
+        // ones), the ranked best match, the canonicalized page key, and any
+        // legacy raw-host key actually present. Scan the stored keys directly
+        // so malformed or legacy primitive values are cleaned up too.
+        var map = readPrefixedMap(prefix);
+        var keys = Object.create(null);
+        gmKeys().forEach(function (storedKey) {
+            if (storedKey.indexOf(prefix) !== 0) return;
+            var key = storedKey.slice(prefix.length);
+            if (key && isUrlRememberedByEntry(url, key)) keys[key] = true;
+        });
+        var best = getSiteSettingsKey(map, url);
+        if (best) keys[best] = true;
+        var normalized = normalizeSiteEntryInput(url);
+        if (normalized && Object.prototype.hasOwnProperty.call(map, normalized)) keys[normalized] = true;
+        if (Object.prototype.hasOwnProperty.call(map, HOST)) keys[HOST] = true;
+        var canonical = canonicalHost(HOST);
+        if (Object.prototype.hasOwnProperty.call(map, canonical)) keys[canonical] = true;
+        for (var target in keys) {
+            if (Object.prototype.hasOwnProperty.call(keys, target)) store.del(prefix + target);
+        }
+    }
     function resetSiteSettings() {
-        // remove every profile that governs this page: remembered audio
-        // (best match + legacy host key), the Normalize preference and the
-        // per-site debug override, then unblock the URL in the lists.
-        var siteKey = siteSettingsKey || normalizeSiteEntryInput(PAGE_URL);
-        if (siteKey) store.del(SITE_PREFIX + siteKey);
-        store.del(SITE_PREFIX + HOST);          // legacy host-only key
-        store.del(NORMALIZER_PREFIX + (siteKey || HOST));
+        // remove every profile that governs this page: remembered audio,
+        // the Normalize preference and per-site debug overrides, then unblock
+        // the URL in the lists.
+        deleteMatchingStoredProfiles(SITE_PREFIX, PAGE_URL);
+        deleteMatchingStoredProfiles(NORMALIZER_PREFIX, PAGE_URL);
+        deleteMatchingStoredProfiles(DEBUG_PREFIX, PAGE_URL);
         store.del(EXCLUDED_KEY);
-        store.del(DEBUG_SITE_KEY);
         lists.blocklist = lists.blocklist.filter(function (e) { return !entryMatchesUrl(e, PAGE_URL); });
         persistLists();
         remembered = false;
@@ -5957,7 +6062,7 @@
             safeVal(advResponse, normalizerConfig.responseMs);
             if (shadow.activeElement !== advTruePeak) advTruePeak.checked = !!normalizerConfig.experimentalTruePeak;
             if (shadow.activeElement !== advNormDefault) advNormDefault.checked = normalizerDefaultOn();
-            var installed = hookInstalled();
+            var installed = engineReady;
             advEngine.textContent = installed
                 ? 'Engine: active on this page \u2014 hook installed'
                 : 'Engine: waiting (strict-CSP pages fall back within ~2 s)';
@@ -5977,10 +6082,10 @@
         function commitAdvanced() {
             var cfg = {
                 mode: advMode.value === 'adaptive' ? 'adaptive' : 'music',
-                targetDb: Math.max(-30, Math.min(-6, Math.round(Number(advTarget.value) || -16))),
-                maxBoostDb: Math.max(0, Math.min(24, Math.round(Number(advBoost.value) || 12))),
-                ceilingDb: Math.max(-6, Math.min(-0.1, Number(advCeiling.value) || -1)),
-                responseMs: Math.max(100, Math.min(3000, Math.round(Number(advResponse.value) || 600))),
+                targetDb: Math.max(-30, Math.min(-6, Math.round(normalizerNumber(advTarget.value, -16)))),
+                maxBoostDb: Math.max(0, Math.min(24, Math.round(normalizerNumber(advBoost.value, 12)))),
+                ceilingDb: Math.max(-6, Math.min(-0.1, normalizerNumber(advCeiling.value, -1))),
+                responseMs: Math.max(100, Math.min(3000, Math.round(normalizerNumber(advResponse.value, 600)))),
                 experimentalTruePeak: !!advTruePeak.checked
             };
             normalizerConfig = cfg;
@@ -6071,18 +6176,30 @@
                 return;
             }
             target.push(entry);
-            persistLists();
+            if (!persistLists()) {
+                target.pop();
+                applyAccessChange();
+                showAccessStatus('Could not save - storage is unavailable.');
+                return;
+            }
             advSiteInput.value = '';
             applyAccessChange();
             showAccessStatus(entry + ' added to ' + (lists.whitelistMode ? 'allowed' : 'blocked') + ' sites.');
         }
         function removeAccessEntry(entry) {
+            var previous = lists.whitelistMode ? lists.whitelist : lists.blocklist;
             if (lists.whitelistMode) {
                 lists.whitelist = lists.whitelist.filter(function (e) { return e !== entry; });
             } else {
                 lists.blocklist = lists.blocklist.filter(function (e) { return e !== entry; });
             }
-            persistLists();
+            if (!persistLists()) {
+                if (lists.whitelistMode) lists.whitelist = previous;
+                else lists.blocklist = previous;
+                applyAccessChange();
+                showAccessStatus('Could not save - storage is unavailable.');
+                return;
+            }
             applyAccessChange();
         }
         advSiteAdd.addEventListener('click', addAccessEntry);
@@ -6090,8 +6207,15 @@
             if (e.key === 'Enter') { e.preventDefault(); addAccessEntry(); }
         });
         advListMode.addEventListener('change', function () {
+            var previousMode = lists.whitelistMode;
             lists.whitelistMode = advListMode.value === 'whitelist';
-            persistLists();
+            if (!persistLists()) {
+                lists.whitelistMode = previousMode;
+                advListMode.value = previousMode ? 'whitelist' : 'blacklist';
+                applyAccessChange();
+                showAccessStatus('Could not save - storage is unavailable.');
+                return;
+            }
             applyAccessChange();
         });
 
@@ -6298,7 +6422,7 @@
         // engine status is async (CSP fallback) — refresh it while visible
         setInterval(function () {
             if (!open || view !== 'advanced') return;
-            var installed = hookInstalled();
+            var installed = engineReady;
             advEngine.textContent = installed
                 ? 'Engine: active on this page \u2014 hook installed'
                 : 'Engine: waiting (strict-CSP pages fall back within ~2 s)';
@@ -6847,7 +6971,7 @@
         '    </div>' +
         '    <div class="vc-adv-section">' +
         '      <div class="vc-adv-h">About</div>' +
-        '      <div class="vc-adv-row vc-adv-about"><span>About Volume Control <strong>v7.1.23</strong></span>' +
+        '      <div class="vc-adv-row vc-adv-about"><span>About Volume Control <strong>v7.1.24</strong></span>' +
         '        <a class="vc-adv-site" href="https://chaython.github.io/volumecontrol/" target="_blank" rel="noreferrer">chaython.github.io/volumecontrol \u2197</a></div>' +
         '      <div class="vc-adv-hint">Open Source project hosted on GitHub. Developed by Chaython.</div>' +
         '    </div>' +
@@ -7045,12 +7169,21 @@
     ].join('');
 
     // ============================================================= hotkeys
-    function hotkeyTargetOk(target) {
-        if (!target) return true;
-        var t = target;
-        var tag = (t.tagName || '').toLowerCase();
-        if (tag === 'input' || tag === 'textarea' || tag === 'select') return false;
-        if (t.isContentEditable) return false;
+    function hotkeyTargetOk(event) {
+        var target = event && event.target;
+        // Events from inputs inside the floating UI's open shadow root are
+        // retargeted to the host div for document-level listeners. Inspect
+        // the composed path so typing in shadow controls still counts as an
+        // editable target and never triggers global hotkeys.
+        var path = event && typeof event.composedPath === 'function' ? event.composedPath() : null;
+        if (!path || !path.length) path = target ? [target] : [];
+        for (var i = 0; i < path.length; i++) {
+            var t = path[i];
+            if (!t) continue;
+            var tag = String(t.tagName || '').toLowerCase();
+            if (tag === 'input' || tag === 'textarea' || tag === 'select') return false;
+            if (t.isContentEditable) return false;
+        }
         return true;
     }
 
@@ -7058,31 +7191,31 @@
         if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey) return;
         var key = e.key;
         if (key === 'ArrowUp') {
-            if (!hotkeyTargetOk(e.target)) return;
+            if (!hotkeyTargetOk(e)) return;
             e.preventDefault(); e.stopPropagation();
             bumpVolume(1);        // background.js volume-up (+ ceiling guard)
         } else if (key === 'ArrowDown') {
-            if (!hotkeyTargetOk(e.target)) return;
+            if (!hotkeyTargetOk(e)) return;
             e.preventDefault(); e.stopPropagation();
             bumpVolume(-1);
         } else if (key === '0') {
-            if (!hotkeyTargetOk(e.target)) return;
+            if (!hotkeyTargetOk(e)) return;
             e.preventDefault(); e.stopPropagation();
             setVolume(0);
         } else if (key === 'm' || key === 'M') {
-            if (!hotkeyTargetOk(e.target)) return;
+            if (!hotkeyTargetOk(e)) return;
             e.preventDefault(); e.stopPropagation();
             toggleMono();
         } else if (key === 'u' || key === 'U') {
-            if (!hotkeyTargetOk(e.target)) return;
+            if (!hotkeyTargetOk(e)) return;
             e.preventDefault(); e.stopPropagation();
             toggleMute();
         } else if (key === 'h' || key === 'H') {
-            if (!hotkeyTargetOk(e.target)) return;
+            if (!hotkeyTargetOk(e)) return;
             e.preventDefault(); e.stopPropagation();
             if (ui && ui.toggleOverlayVisibility) ui.toggleOverlayVisibility();
         } else if (key === 'p' || key === 'P') {
-            if (!hotkeyTargetOk(e.target)) return;
+            if (!hotkeyTargetOk(e)) return;
             e.preventDefault(); e.stopPropagation();
             // toggle via the controller's own open state — the previous DOM
             // query could not see into the shadow root, so P could only open

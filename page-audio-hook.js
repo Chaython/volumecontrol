@@ -103,8 +103,8 @@
     const nativeRequestMediaKeySystemAccess = NavigatorPrototype && NavigatorPrototype.requestMediaKeySystemAccess;
     const MediaKeySystemAccessPrototype = window.MediaKeySystemAccess && window.MediaKeySystemAccess.prototype;
     const nativeCreateMediaKeys = MediaKeySystemAccessPrototype && MediaKeySystemAccessPrototype.createMediaKeys;
-    const nativeHistoryPushState = window.history && window.history.pushState;
-    const nativeHistoryReplaceState = window.history && window.history.replaceState;
+    let previousHistoryPushState = null;
+    let previousHistoryReplaceState = null;
     let spaNavigationNotify = null;
 
     function log(msg) {
@@ -447,12 +447,16 @@
             clearTimeout(preflightReleaseTimer);
             preflightReleaseTimer = null;
         }
+        document.removeEventListener("play", preflightPlaybackCapture, true);
+        document.removeEventListener("playing", preflightPlaybackCapture, true);
         for (const element of Array.from(preflightMutedElements)) {
             const desiredMuted = preflightDesiredMuted.has(element)
                 ? Boolean(preflightDesiredMuted.get(element))
                 : Boolean(preflightOriginalMuted.get(element));
             writeNativeMuted(element, desiredMuted);
             preflightMutedElements.delete(element);
+            preflightOriginalMuted.delete(element);
+            preflightDesiredMuted.delete(element);
         }
         restorePreflightMutedPatch();
     }
@@ -1789,6 +1793,21 @@
         }
     }
 
+    function discardStalePositiveNormalizerGain(route) {
+        if (!route) return;
+        // Pause/idle is a playback boundary like seek: discard potentially
+        // loud positive automatic boost, but retain protective attenuation so
+        // resuming loud material cannot briefly jump back to full scale.
+        const retained = Math.min(0, Number(route.normalizerGainDb) || 0);
+        const changed = (Number(route.normalizerGainDb) || 0) > retained ||
+            route.musicLevelState != null ||
+            route.meterPeakDb !== -Infinity;
+        route.normalizerGainDb = retained;
+        route.musicLevelState = null;
+        route.meterPeakDb = -Infinity;
+        if (changed) route.sourceGainResetPending = true;
+    }
+
     function wireMediaRoute(route) {
         if (route.fallbackDirectOnly) {
             // A captured MediaElementSource cannot go back to native audio.
@@ -2086,6 +2105,9 @@
             // The context can still suspend while idle, but source transitions
             // no longer restore an unscaled native volume between playlist items.
             if (existingRoute) {
+                if (state.normalizerEnabled && state.extensionActive && state.enabled) {
+                    discardStalePositiveNormalizerGain(existingRoute);
+                }
                 setNativeVolume(element, existingRoute.muteNative ? 0 : entry.baseVolume);
                 wireMediaRoute(existingRoute);
                 if (existingRoute.muteNative && !existingRoute.outputConnected) {
@@ -2310,6 +2332,10 @@
                 // Preserve the graph across pauses/source changes. The idle sweep
                 // may suspend the context later, but does not restore full native
                 // volume during a playlist transition.
+                const route = mediaRoutes.get(element);
+                if (route && state.normalizerEnabled && state.extensionActive && state.enabled) {
+                    discardStalePositiveNormalizerGain(route);
+                }
                 setTimeout(suspendMediaContextIfIdle, 250);
             };
             const applyOnVolumeChange = () => {
@@ -2794,8 +2820,15 @@
         spaNavigationNotify = notify;
 
         for (const method of ["pushState", "replaceState"]) {
-            const original = method === "pushState" ? nativeHistoryPushState : nativeHistoryReplaceState;
+            // Chain whatever wrapper is currently installed instead of
+            // replacing it with the captured native method. Page routers and
+            // analytics often wrap history after document_start but before
+            // our async storage handshake enables the hook.
+            const original = history[method];
             if (typeof original !== "function") continue;
+            if (original.name === "patchedHistoryMethod") continue;
+            if (method === "pushState") previousHistoryPushState = original;
+            else previousHistoryReplaceState = original;
             history[method] = function patchedHistoryMethod() {
                 // Native History methods require a History receiver. Third-party
                 // wrappers can invoke this function with an invalid receiver.
@@ -2890,8 +2923,10 @@
         if (window.history) {
             const ownsPushState = Boolean(window.history.pushState && window.history.pushState.name === "patchedHistoryMethod");
             const ownsReplaceState = Boolean(window.history.replaceState && window.history.replaceState.name === "patchedHistoryMethod");
-            if (ownsPushState && nativeHistoryPushState) window.history.pushState = nativeHistoryPushState;
-            if (ownsReplaceState && nativeHistoryReplaceState) window.history.replaceState = nativeHistoryReplaceState;
+            if (ownsPushState && previousHistoryPushState) window.history.pushState = previousHistoryPushState;
+            if (ownsReplaceState && previousHistoryReplaceState) window.history.replaceState = previousHistoryReplaceState;
+            if (ownsPushState) previousHistoryPushState = null;
+            if (ownsReplaceState) previousHistoryReplaceState = null;
         }
         if (spaNavigationNotify) {
             window.removeEventListener("popstate", spaNavigationNotify);
@@ -2937,12 +2972,21 @@
         // Establish the bridge token only via a valid handshake. While the
         // bridge is active, reject mismatched tokens even if handshake:true
         // is set so a page script cannot take over the active bridge.
+        let tokenAdopted = false;
         if (!bridgeToken) {
             if (!isHandshake) return;
             bridgeToken = data.token;
+            tokenAdopted = true;
         } else if (data.token !== bridgeToken) {
             if (!isHandshake || state.extensionActive) return;
             bridgeToken = data.token;
+            tokenAdopted = true;
+        }
+        if (tokenAdopted) {
+            // A newly adopted controller cannot have received the restriction
+            // aggregate published under the previous token. Force setState to
+            // republish it below (covers reload/re-handshake recovery).
+            restrictionPublishedWithToken = false;
         }
 
         // From here the message is authenticated: its token matches the
@@ -3045,7 +3089,15 @@
         applyStateToGraphs();
         applyStateToMediaElements();
         releasePreflightMediaMute();
-        if (!state.enabled) restorePatchedPageApis();
+        if (!state.enabled) {
+            restorePatchedPageApis();
+            // restorePatchedPageApis() stops maintenance timers, but the
+            // controller is still connected while the extension is
+            // disabled/blocked. Keep the lightweight heartbeat watchdog alive
+            // so a later content-script reload can recover from a stale
+            // bridgeToken instead of rejecting every re-handshake forever.
+            ensureHeartbeatWatchdog();
+        }
         // Re-send the aggregate if it was published before the bridge token
         // was adopted (pre-token publishes are lost and deduped thereafter).
         if (!restrictionPublishedWithToken) updatePageMediaRestriction(true);
@@ -3104,6 +3156,11 @@
 
         suspendMediaContextIfIdle();
         restorePatchedPageApis();
+        // Notify a still-live content script (using the old token) before the
+        // bridge token is dropped so it can re-handshake immediately instead
+        // of remaining locked out until some unrelated state change.
+        postToContentScript("hookReset");
+        restrictionPublishedWithToken = false;
         bridgeToken = null;
     }
 
@@ -3432,7 +3489,7 @@
             return;
         }
         let peakDb = -Infinity;
-        let gainDb = 0;
+        let gainSum = 0;
         let gainCount = 0;
 
         eachTrackedContext((context) => {
@@ -3441,7 +3498,9 @@
             const sample = sampleProcessor(graph);
             if (Number.isFinite(sample.peakDb)) peakDb = Math.max(peakDb, sample.peakDb);
             if (Number.isFinite(sample.gainDb)) {
-                gainDb += sample.gainDb;
+                // Average linear gain, not dB values: mean-of-dB overstates
+                // the combined display when routes differ in level.
+                gainSum += dbToGain(sample.gainDb);
                 gainCount++;
             }
         });
@@ -3452,14 +3511,14 @@
             const sample = sampleProcessor(route);
             if (Number.isFinite(sample.peakDb)) peakDb = Math.max(peakDb, sample.peakDb);
             if (Number.isFinite(sample.gainDb)) {
-                gainDb += sample.gainDb;
+                gainSum += dbToGain(sample.gainDb);
                 gainCount++;
             }
         }
 
         postToContentScript("meterUpdate", {
             peakDb,
-            normalizerGainDb: gainCount ? gainDb / gainCount : 0
+            normalizerGainDb: gainCount ? 20 * Math.log10(gainSum / gainCount) : 0
         });
     }
 

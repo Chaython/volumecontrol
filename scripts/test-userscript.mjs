@@ -124,6 +124,37 @@ test('userscript exposes a hide button and Alt+Shift+H overlay visibility toggle
   assert.match(template, /Toggle Volume Control overlay visibility/);
 });
 
+test('hotkeys ignore editable targets inside the floating UI shadow root', () => {
+  const start = template.indexOf('    function hotkeyTargetOk(event) {');
+  const end = template.indexOf("    document.addEventListener('keydown'", start);
+  assert.ok(start >= 0 && end > start, 'hotkeyTargetOk must have stable boundaries');
+  const context = {};
+  runInNewContext(template.slice(start, end) + '\nthis.hotkeyTargetOk = hotkeyTargetOk;', context);
+  const input = { tagName: 'INPUT' };
+  const textarea = { tagName: 'TEXTAREA' };
+  const select = { tagName: 'SELECT' };
+  const editable = { tagName: 'DIV', isContentEditable: true };
+  const host = { tagName: 'DIV' };
+  const plain = { tagName: 'BUTTON' };
+  assert.equal(context.hotkeyTargetOk({ target: input }), false);
+  assert.equal(context.hotkeyTargetOk({ target: textarea }), false);
+  assert.equal(context.hotkeyTargetOk({ target: select }), false);
+  assert.equal(context.hotkeyTargetOk({ target: editable }), false);
+  assert.equal(context.hotkeyTargetOk({ target: plain, composedPath: () => [plain, {}] }), true);
+  assert.equal(context.hotkeyTargetOk({
+    target: host,
+    composedPath: () => [input, host, {}]
+  }), false, 'shadow-DOM input retargeted to the host must still block hotkeys');
+  assert.equal(context.hotkeyTargetOk({
+    target: host,
+    composedPath: () => [select, host, {}]
+  }), false, 'shadow-DOM select retargeted to the host must block hotkeys');
+  assert.equal(context.hotkeyTargetOk({ target: host, composedPath: () => [host] }), true);
+  assert.equal(context.hotkeyTargetOk({ target: null }), true);
+  assert.equal(context.hotkeyTargetOk(null), true);
+  assert.match(template, /if \(!hotkeyTargetOk\(e\)\) return;/);
+});
+
 test('floating UI markup is compatible with YouTube Trusted Types enforcement', () => {
   assert.match(template, /tt\.createPolicy\(trustedHTMLPolicyName/);
   assert.match(template, /createHTML: function \(value\) \{ return value; \}/);
@@ -169,6 +200,7 @@ function createRelayFrame({ isTopFrame, parent = null, childFrames = [], initial
   const timers = [];
   let nextTimerId = 1;
   let notifyCount = 0;
+  let heartbeatStarts = 0;
 
   const win = {
     frames: childFrames,
@@ -188,7 +220,7 @@ function createRelayFrame({ isTopFrame, parent = null, childFrames = [], initial
   assert.ok(start >= 0 && end > start, 'relay/restriction section boundaries must remain intact');
 
   const actionsStart = template.indexOf('    // ============================================================= actions');
-  const actionsEnd = template.indexOf('    function toggleRemember()', actionsStart);
+  const actionsEnd = template.indexOf('    // ============================================================= UI (top frame)', actionsStart);
   assert.ok(actionsStart >= 0 && actionsEnd > actionsStart, 'actions section boundaries must remain intact');
 
   const snippet = template
@@ -255,7 +287,7 @@ function createRelayFrame({ isTopFrame, parent = null, childFrames = [], initial
     window: win,
     document: { documentElement: { dataset } },
     notifyUI() { notifyCount++; },
-    startHeartbeat() {},
+    startHeartbeat() { heartbeatStarts++; },
     reevaluateForLocation() {},
     clearInterval() {},
     clearTimeout(id) {
@@ -290,6 +322,7 @@ function createRelayFrame({ isTopFrame, parent = null, childFrames = [], initial
     postedToParent,
     timers,
     get notifyCount() { return notifyCount; },
+    get heartbeatStarts() { return heartbeatStarts; },
     storeWrites,
     dispatch(event) {
       for (const fn of listeners) fn(event);
@@ -551,6 +584,54 @@ test('pre-token dataset restriction fallback works and authenticated pageRestric
   assert.equal(frame.context.appliedDb(), 10);
 });
 
+test('userscript hookReset immediately re-handshakes and restarts heartbeat', () => {
+  const top = createRelayFrame({
+    isTopFrame: true,
+    initialState: { dB: 7, mono: true, muted: false, normalizerEnabled: false }
+  });
+  const baseHeartbeats = top.heartbeatStarts;
+  top.postedToSelf.length = 0;
+  top.dispatch({
+    source: top.win,
+    data: {
+      source: 'volume-control-page-audio', target: 'volume-control-extension',
+      token: 'test-token', command: 'hookReady'
+    }
+  });
+  assert.equal(top.context.engineReady, true);
+  assert.equal(top.heartbeatStarts, baseHeartbeats + 1);
+
+  top.postedToSelf.length = 0;
+  top.dispatch({
+    source: top.win,
+    data: {
+      source: 'volume-control-page-audio', target: 'volume-control-extension',
+      token: 'test-token', command: 'hookReset'
+    }
+  });
+  assert.equal(top.context.engineReady, false);
+  assert.equal(top.heartbeatStarts, baseHeartbeats + 2);
+  assert.equal(top.postedToSelf.length, 1);
+  assert.equal(top.postedToSelf[0].command, 'setState');
+  assert.equal(top.postedToSelf[0].handshake, true);
+  assert.equal(top.postedToSelf[0].token, 'test-token');
+  assert.equal(top.postedToSelf[0].dB, 7);
+  assert.equal(top.postedToSelf[0].mono, true);
+
+  // Wrong-token hookReset is ignored and cannot reset engine readiness.
+  top.context.engineReady = true;
+  top.postedToSelf.length = 0;
+  top.dispatch({
+    source: top.win,
+    data: {
+      source: 'volume-control-page-audio', target: 'volume-control-extension',
+      token: 'forged-token', command: 'hookReset'
+    }
+  });
+  assert.equal(top.context.engineReady, true);
+  assert.equal(top.postedToSelf.length, 0);
+});
+
 test('child storage resync does not spam sendState when parentFrameState owns audio fields', () => {
   assert.match(template, /if \(IS_TOP_FRAME \|\| !parentFrameState \|\| policyChanged\) sendState\(\);/);
   assert.match(template, /if \(IS_TOP_FRAME\) setInterval\(watchStorage, 5000\);/);
@@ -565,19 +646,334 @@ test('page-audio-hook preserves anti-crackling ramps and idle Bluetooth suspend 
   assert.match(pageAudioHook, /function isLikelyCrossOriginMedia\(element\)/);
 });
 
+test('userscript advanced status uses engineReady and never calls removed hookInstalled', () => {
+  assert.doesNotMatch(template, /\bhookInstalled\b/);
+  assert.doesNotMatch(generated, /\bhookInstalled\b/);
+  assert.equal((template.match(/var installed = engineReady;/g) || []).length, 2);
+});
+
+test('userscript normalizer config preserves an explicit 0 dB max boost', () => {
+  const numberStart = template.indexOf('    function normalizerNumber(');
+  const loadEnd = template.indexOf('    var normalizerConfig = loadNormalizerConfig();', numberStart);
+  assert.ok(numberStart >= 0 && loadEnd > numberStart);
+  const configSnippet = template.slice(numberStart, loadEnd);
+  const defaults = {
+    mode: 'music', targetDb: -16, maxBoostDb: 12,
+    ceilingDb: -1, responseMs: 600, experimentalTruePeak: false
+  };
+  const load = (stored) => {
+    const context = {
+      DEFAULT_NORMALIZER_CONFIG: defaults,
+      store: { get: (key, fallback) => key === 'vc-normalizer-config' ? stored : fallback }
+    };
+    runInNewContext(configSnippet + '\nthis.loaded = loadNormalizerConfig();', context);
+    return context.loaded;
+  };
+  assert.equal(load({ ...defaults, maxBoostDb: 0 }).maxBoostDb, 0);
+  assert.equal(load({ ...defaults, maxBoostDb: '' }).maxBoostDb, 12);
+
+  const commitStart = template.indexOf('        function commitAdvanced() {');
+  const commitEnd = template.indexOf('        [advMode, advTarget', commitStart);
+  const numEnd = template.indexOf('    function loadNormalizerConfig()', numberStart);
+  assert.ok(commitStart >= 0 && commitEnd > commitStart && numEnd > numberStart);
+  let saved = null;
+  const commitContext = {
+    advMode: { value: 'music' },
+    advTarget: { value: '-16' },
+    advBoost: { value: '0' },
+    advCeiling: { value: '-1' },
+    advResponse: { value: '600' },
+    advTruePeak: { checked: false },
+    normalizerConfig: null,
+    store: { set(key, value) { if (key === 'vc-normalizer-config') saved = value; } },
+    sendState() {},
+    syncAdvanced() {}
+  };
+  runInNewContext(template.slice(numberStart, numEnd) + '\n' +
+    template.slice(commitStart, commitEnd) + '\ncommitAdvanced();', commitContext);
+  assert.equal(saved.maxBoostDb, 0);
+});
+
+test('userscript reset-site deletes every matching remembered, normalizer, and debug profile', () => {
+  const matchStart = template.indexOf('    function canonicalHost(host)');
+  const matchEnd = template.indexOf('    function bestSaveKey(prefix, url)', matchStart);
+  const helperStart = template.indexOf('    function deleteMatchingStoredProfiles(prefix, url)');
+  const helperEnd = template.indexOf('    function resetSiteSettings()', helperStart);
+  assert.ok(matchStart >= 0 && matchEnd > matchStart, 'profile matching helpers must have stable boundaries');
+  assert.ok(helperStart >= 0 && helperEnd > helperStart, 'reset profile helper must have stable boundaries');
+
+  const pageUrl = 'https://www.example.com/music/song?track=1';
+  const values = {
+    'vc-site:example.com': { remember: true, volume: 1 },
+    'vc-site:example.com/music': { remember: true, volume: 2 },
+    'vc-site:example.com/music/song?track=1': { remember: true, volume: 3 },
+    'vc-site:example.com/music/song?track=2': { remember: true, volume: 4 },
+    'vc-site:www.example.com': { remember: true, volume: 5 },
+    'vc-site:other.com': { remember: true, volume: 6 },
+    'vc-normalizer:example.com': { enabled: true },
+    'vc-normalizer:example.com/music': true,
+    'vc-normalizer:other.com': { enabled: true },
+    'vc-debug:example.com': { debugMode: true },
+    'vc-debug:www.example.com': { debugMode: true },
+    'vc-debug:other.com': { debugMode: true }
+  };
+  const deleted = [];
+  const context = {
+    URL,
+    HOST: 'www.example.com',
+    MULTI_LABEL_PUBLIC_SUFFIXES: new Set(['co.uk', 'github.io', 'gitlab.io', 'vercel.app']),
+    GM_listValues: () => Object.keys(values),
+    store: {
+      get(key, fallback) {
+        return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : fallback;
+      },
+      del(key) {
+        deleted.push(key);
+        delete values[key];
+      }
+    }
+  };
+  runInNewContext(template.slice(matchStart, matchEnd) + '\n' +
+    template.slice(helperStart, helperEnd), context);
+  context.deleteMatchingStoredProfiles('vc-site:', pageUrl);
+  context.deleteMatchingStoredProfiles('vc-normalizer:', pageUrl);
+  context.deleteMatchingStoredProfiles('vc-debug:', pageUrl);
+
+  assert.deepEqual(deleted.sort(), [
+    'vc-debug:example.com',
+    'vc-debug:www.example.com',
+    'vc-normalizer:example.com',
+    'vc-normalizer:example.com/music',
+    'vc-site:example.com',
+    'vc-site:example.com/music',
+    'vc-site:example.com/music/song?track=1',
+    'vc-site:www.example.com'
+  ].sort());
+  assert.deepEqual(Object.keys(values).sort(), [
+    'vc-debug:other.com',
+    'vc-normalizer:other.com',
+    'vc-site:example.com/music/song?track=2',
+    'vc-site:other.com'
+  ]);
+});
+
+test('userscript toggleRemember persists the profile and announces state through the page bridge', () => {
+  const top = createRelayFrame({
+    isTopFrame: true,
+    initialState: { dB: 5, mono: true, muted: false, normalizerEnabled: true }
+  });
+  const beforeNotify = top.notifyCount;
+  top.postedToSelf.length = 0;
+
+  top.context.toggleRemember();
+  assert.equal(top.context.remembered, false);
+  assert.ok(top.storeWrites.some((w) => w.op === 'del' && w.key === 'vc-site:top.example'),
+    'Remember-off must delete the remembered profile');
+  assert.equal(top.postedToSelf.length, 1, 'Remember toggle must send the new state through the bridge');
+  assert.equal(top.postedToSelf[0].command, 'setState');
+  assert.equal(top.postedToSelf[0].dB, 5);
+  assert.equal(top.notifyCount, beforeNotify + 1);
+
+  top.postedToSelf.length = 0;
+  top.context.toggleRemember();
+  assert.equal(top.context.remembered, true);
+  const restored = top.storeWrites.filter((w) => w.op === 'set' && w.key === 'vc-site:top.example').at(-1);
+  assert.ok(restored, 'Remember-on must write the remembered profile');
+  assert.equal(restored.val.volume, 5);
+  assert.equal(restored.val.mono, true);
+  assert.equal(top.postedToSelf.length, 1);
+  assert.equal(top.postedToSelf[0].command, 'setState');
+});
+
+test('userscript normalizer migration preserves non-normalizer profile fields', () => {
+  const matchStart = template.indexOf('    function canonicalHost(host)');
+  const matchEnd = template.indexOf('    function bestSaveKey(prefix, url)', matchStart);
+  const migrationStart = template.indexOf('    (function migrateNormalizerPrefs() {');
+  const migrationEnd = template.indexOf('    var resolvedSite = resolveSiteSettings(PAGE_URL);', migrationStart);
+  assert.ok(matchStart >= 0 && matchEnd > matchStart, 'profile matching helpers must have stable boundaries');
+  assert.ok(migrationStart >= 0 && migrationEnd > migrationStart, 'normalizer migration must have stable boundaries');
+
+  const values = {
+    'vc-site:example.com': { remember: false, volume: 8, mono: true, muted: false, normalizer: true },
+    'vc-site:example.com/empty': { normalizer: false },
+    'vc-site:www.example.com/path': { remember: true, volume: -4, normalizer: true },
+    'vc-site:other.com': { remember: true, normalizer: true },
+    'vc-normalizer:other.com': { enabled: false }
+  };
+  const clone = (value) => JSON.parse(JSON.stringify(value));
+  const store = {
+    get(key, fallback) {
+      return Object.prototype.hasOwnProperty.call(values, key) ? clone(values[key]) : fallback;
+    },
+    set(key, value) {
+      values[key] = clone(value);
+      return true;
+    },
+    del(key) {
+      delete values[key];
+    }
+  };
+  const context = {
+    URL,
+    HOST: 'example.com',
+    MULTI_LABEL_PUBLIC_SUFFIXES: new Set(['co.uk', 'github.io', 'gitlab.io', 'vercel.app']),
+    SITE_PREFIX: 'vc-site:',
+    NORMALIZER_PREFIX: 'vc-normalizer:',
+    GM_listValues: () => Object.keys(values),
+    store
+  };
+  runInNewContext(template.slice(matchStart, matchEnd) + '\n' +
+    template.slice(migrationStart, migrationEnd), context);
+
+  assert.deepEqual(values['vc-site:example.com'], { remember: false, volume: 8, mono: true, muted: false });
+  assert.deepEqual(values['vc-normalizer:example.com'], { enabled: true });
+  assert.equal(Object.prototype.hasOwnProperty.call(values, 'vc-site:example.com/empty'), false,
+    'an entry with only the migrated normalizer field should be deleted');
+  assert.deepEqual(values['vc-normalizer:example.com/empty'], { enabled: false });
+  assert.deepEqual(values['vc-site:www.example.com/path'], { remember: true, volume: -4 });
+  assert.deepEqual(values['vc-normalizer:example.com/path'], { enabled: true });
+  assert.deepEqual(values['vc-site:other.com'], { remember: true });
+  assert.deepEqual(values['vc-normalizer:other.com'], { enabled: false },
+    'an existing independent normalizer preference must not be overwritten');
+});
+
+test('userscript access-list writes roll back and report failure when storage is unavailable', () => {
+  const storeStart = template.indexOf('    var store = {');
+  const storeEnd = template.indexOf('    };', storeStart) + '    };'.length;
+  const persistStart = template.indexOf('    function persistLists() {');
+  const persistEnd = template.indexOf('    // shared.js canonicalizeHostname()', persistStart);
+  assert.ok(storeStart >= 0 && storeEnd > storeStart, 'store definition must have stable boundaries');
+  assert.ok(persistStart >= 0 && persistEnd > persistStart, 'persistLists must have stable boundaries');
+
+  let failWrites = false;
+  const storeContext = {
+    GM_setValue() {
+      if (failWrites) throw new Error('quota exceeded');
+    }
+  };
+  runInNewContext(template.slice(storeStart, storeEnd) + '\nthis.store = store;', storeContext);
+  assert.equal(storeContext.store.set('vc-test', { ok: true }), true);
+  failWrites = true;
+  assert.equal(storeContext.store.set('vc-test', { ok: true }), false);
+
+  const persistContext = {
+    LISTS_KEY: 'vc-lists',
+    lists: { blocklist: [], whitelist: [], whitelistMode: false },
+    store: { set: () => false }
+  };
+  runInNewContext(template.slice(persistStart, persistEnd) + '\nthis.persistLists = persistLists;', persistContext);
+  assert.equal(persistContext.persistLists(), false);
+  persistContext.store.set = () => { throw new Error('blocked'); };
+  assert.equal(persistContext.persistLists(), false);
+  persistContext.store.set = () => true;
+  assert.equal(persistContext.persistLists(), true);
+
+  const handlersStart = template.indexOf('        function addAccessEntry() {');
+  const handlersEnd = template.indexOf('        // ---- remembered profiles', handlersStart);
+  assert.ok(handlersStart >= 0 && handlersEnd > handlersStart, 'access-list handlers must have stable boundaries');
+  const lists = { blocklist: ['blocked.test'], whitelist: ['allowed.test'], whitelistMode: false };
+  let persistOk = true;
+  let applyCalls = 0;
+  const statuses = [];
+  const modeHandlers = {};
+  const advSiteInput = { value: '', addEventListener() {} };
+  const advListMode = {
+    value: 'blacklist',
+    addEventListener(type, fn) { modeHandlers[type] = fn; }
+  };
+  const context = {
+    lists,
+    normalizeAccessInput: (value) => String(value || '').trim(),
+    splitEntry: (entry) => ({ domain: entry, path: '' }),
+    isPublicSuffixDomain: () => false,
+    persistLists: () => persistOk,
+    advSiteInput,
+    advSiteAdd: { addEventListener() {} },
+    advListMode,
+    applyAccessChange: () => { applyCalls++; },
+    showAccessStatus: (text) => { statuses.push(text); }
+  };
+  runInNewContext(template.slice(handlersStart, handlersEnd) +
+    '\nthis.addAccessEntry = addAccessEntry; this.removeAccessEntry = removeAccessEntry;', context);
+
+  persistOk = false;
+  advSiteInput.value = 'new.example';
+  context.addAccessEntry();
+  assert.deepEqual([...lists.blocklist], ['blocked.test'], 'failed add must not leave the in-memory list mutated');
+  assert.equal(advSiteInput.value, 'new.example', 'failed add should keep the input for retry');
+  assert.match(statuses.at(-1), /storage is unavailable/i);
+  assert.equal(applyCalls, 1, 'failed add must still resync engine/UI state');
+
+  persistOk = true;
+  context.addAccessEntry();
+  assert.deepEqual([...lists.blocklist], ['blocked.test', 'new.example']);
+  assert.equal(advSiteInput.value, '');
+  assert.match(statuses.at(-1), /added to blocked sites/);
+  assert.equal(applyCalls, 2);
+
+  persistOk = false;
+  context.removeAccessEntry('new.example');
+  assert.deepEqual([...lists.blocklist], ['blocked.test', 'new.example'], 'failed removal must restore the list');
+  assert.match(statuses.at(-1), /storage is unavailable/i);
+  assert.equal(applyCalls, 3);
+  persistOk = true;
+  context.removeAccessEntry('new.example');
+  assert.deepEqual([...lists.blocklist], ['blocked.test']);
+  assert.equal(applyCalls, 4);
+
+  lists.whitelistMode = true;
+  advListMode.value = 'whitelist';
+  persistOk = false;
+  context.removeAccessEntry('allowed.test');
+  assert.deepEqual([...lists.whitelist], ['allowed.test'], 'failed whitelist removal must restore the list');
+  assert.equal(applyCalls, 5);
+  persistOk = true;
+  context.removeAccessEntry('allowed.test');
+  assert.deepEqual([...lists.whitelist], []);
+  assert.equal(applyCalls, 6);
+
+  lists.whitelistMode = false;
+  advListMode.value = 'whitelist';
+  persistOk = false;
+  modeHandlers.change();
+  assert.equal(lists.whitelistMode, false, 'failed mode change must restore blacklist mode');
+  assert.equal(advListMode.value, 'blacklist');
+  assert.match(statuses.at(-1), /storage is unavailable/i);
+  assert.equal(applyCalls, 7);
+
+  advListMode.value = 'whitelist';
+  persistOk = true;
+  modeHandlers.change();
+  assert.equal(lists.whitelistMode, true);
+  assert.equal(applyCalls, 8);
+});
+
 test('Tampermonkey build script supports --check freshness verification and CI workflows cover all inputs', () => {
   const buildScript = readFileSync(new URL('../scripts/build-userscript.mjs', import.meta.url), 'utf8');
   assert.match(buildScript, /process\.argv\.includes\("--check"\)/);
   assert.match(buildScript, /stale artifact:/);
+  const minifyScript = readFileSync(new URL('../scripts/minify-userscript.mjs', import.meta.url), 'utf8');
+  assert.match(minifyScript, /process\.argv\.includes\("--check"\)/);
+  assert.match(minifyScript, /stale minified artifact:/);
   const ciWorkflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
   const deployWorkflow = readFileSync(new URL('../.github/workflows/deploy-website.yml', import.meta.url), 'utf8');
   const userscriptWorkflow = readFileSync(new URL('../.github/workflows/userscript.yml', import.meta.url), 'utf8');
   assert.match(ciWorkflow, /build-userscript\.mjs --check/);
+  assert.match(ciWorkflow, /minify-userscript\.mjs --check/);
+  assert.doesNotMatch(ciWorkflow, /Copy-Item -LiteralPath \$canonical -Destination \$published/);
+  assert.match(deployWorkflow, /"scripts\/minify-userscript\.mjs"/);
+  assert.match(deployWorkflow, /npm ci/);
+  assert.ok(deployWorkflow.indexOf('npm ci') < deployWorkflow.indexOf('node scripts/minify-userscript.mjs --check'));
   assert.match(deployWorkflow, /build-userscript\.mjs --check/);
+  assert.match(deployWorkflow, /minify-userscript\.mjs --check/);
+  assert.doesNotMatch(deployWorkflow, /cp -f "\$canonical" "\$published"/);
   assert.match(userscriptWorkflow, /build-userscript\.mjs --check/);
+  assert.match(userscriptWorkflow, /minify-userscript\.mjs --check/);
   assert.match(userscriptWorkflow, /test-userscript\.mjs/);
   assert.match(userscriptWorkflow, /test:eme/);
   assert.match(userscriptWorkflow, /scripts\/test-bg-sender\.mjs/);
   assert.match(userscriptWorkflow, /scripts\/test-list-removal\.mjs/);
   assert.match(userscriptWorkflow, /website\/public\/tampermonkey\/test-harness\.html/);
+  assert.ok((userscriptWorkflow.match(/- "package-lock\.json"/g) || []).length >= 2,
+    'userscript push and pull_request filters must include package-lock.json');
 });

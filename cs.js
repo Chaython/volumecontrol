@@ -82,6 +82,7 @@ const tc = {
     normalizerTimer: null,
     isBlocked: false,
     pendingInit: false,
+    pageHookReady: false,
     // Media elements successfully hooked into our AudioContext (source.connect'd).
     mediaElements: new Set(),
     // All known media elements on the page (hooked, fallback, or page-managed).
@@ -478,22 +479,29 @@ function getBoostLimitReason(element) {
     // than admitting boost is unavailable. Check protection FIRST.
     if (isProbablyProtectedMedia(element)) return "restricted";
 
+    const fallbackReason = element.dataset.vcFallbackReason;
+    const crossOrigin = isLikelyCrossOriginMedia(element);
+
     if (element.dataset.vcHooked === "true") {
         // A successful MediaElementSource capture is irreversible. If its
         // AudioContext closes or reconnection fails, the element is STILL
         // marked hooked, but no longer has a functional output route.
         // Honor that failure before claiming unrestricted +32 dB support.
-        if (element.dataset.vcFallbackReason === "route-failed" ||
+        if (fallbackReason === "route-failed" ||
             !tc.vars.audioCtx || tc.vars.audioCtx.state === "closed") {
             return "route-failed";
         }
+        // A reused element can switch from clear same-origin media to
+        // cross-origin or restricted media after capture. Its existing
+        // MediaElementSource then outputs silence on engines that enforce
+        // CORS/EME, so do not advertise unrestricted boost for it either.
+        if (fallbackReason && !isBoostLimitReasonBypassed(fallbackReason)) return fallbackReason;
+        if (crossOrigin && !isBoostLimitReasonBypassed("cross-origin")) return "cross-origin";
         return "";
     }
 
-    const crossOrigin = isLikelyCrossOriginMedia(element);
     if (isPageAudioManaged(element)) return crossOrigin ? "cross-origin" : "";
 
-    const fallbackReason = element.dataset.vcFallbackReason;
     if (fallbackReason && !isBoostLimitReasonBypassed(fallbackReason)) return fallbackReason;
 
     if (crossOrigin && !isBoostLimitReasonBypassed("cross-origin")) return "cross-origin";
@@ -1030,6 +1038,7 @@ function syncPageAudioHook() {
         // SyntaxError) still receive settings. window.postMessage only targets
         // this single window.
         pageHookActivated = true;
+        if (!tc.vars.pageHookReady) schedulePageBridgeHandshakeRetry();
     } catch (e) {
         if (tc.settings.debugMode) log(`page audio sync failed: ${e.message}`, 3);
     }
@@ -1285,6 +1294,8 @@ function applyState() {
                 // the extension's old attenuation without being tracked.
                 if (el.dataset && el.dataset.vcFallback === 'true') clearFallbackVolume(el);
                 tc.vars.knownMediaElements.delete(el);
+                if (tc.vars.mediaElements) tc.vars.mediaElements.delete(el);
+                resetEmePending(el);
                 continue;
             }
             // Still-playing detached elements take the SAME update path as
@@ -1312,7 +1323,7 @@ function applyState() {
             } else if (isEnabled && !routeNeeded && gain < 1) {
                 applyFallbackVolume(el);
             } else if (el.dataset.vcFallback === 'true') {
-                if (gain === 1 && !tc.vars.mono && !tc.vars.muted) clearFallbackVolume(el);
+                if (!isEnabled || (gain === 1 && !tc.vars.mono && !tc.vars.muted)) clearFallbackVolume(el);
                 else applyFallbackVolume(el);
             }
 
@@ -1676,6 +1687,29 @@ function isAudibleMediaElement(element) {
 }
 
 let pageBridgeHeartbeatInterval = null;
+let pageBridgeHandshakeRetryTimer = null;
+
+function stopPageBridgeHandshakeRetry() {
+    if (pageBridgeHandshakeRetryTimer !== null) {
+        clearTimeout(pageBridgeHandshakeRetryTimer);
+        pageBridgeHandshakeRetryTimer = null;
+    }
+}
+
+function schedulePageBridgeHandshakeRetry() {
+    if (pageBridgeHandshakeRetryTimer !== null || tc.vars.pageHookReady || tc.vars.isBlocked) return;
+    pageBridgeHandshakeRetryTimer = setTimeout(() => {
+        pageBridgeHandshakeRetryTimer = null;
+        if (tc.vars.pageHookReady || tc.vars.isBlocked) return;
+        // A reloaded content script can race an orphaned MAIN-world hook that
+        // still holds the previous instance's bridge token and rejects our
+        // handshake until its heartbeat watchdog resets (~10s). Retry the
+        // handshake periodically so we reconnect as soon as that happens;
+        // ordinary state syncs stay deduped by lastSyncedPageAudioState.
+        lastSyncedPageAudioState = null;
+        syncPageAudioHook();
+    }, PAGE_BRIDGE_HEARTBEAT_MS);
+}
 
 function ensurePageBridgeHeartbeat() {
     if (pageBridgeHeartbeatInterval !== null) return;
@@ -1690,6 +1724,7 @@ function stopPageBridgeTimers() {
         clearInterval(pageBridgeHeartbeatInterval);
         pageBridgeHeartbeatInterval = null;
     }
+    stopPageBridgeHandshakeRetry();
 }
 
 function resumeAudioContext() {
@@ -2414,6 +2449,11 @@ async function start() {
         // and actual reloads still start from default 0 dB controls.
 
         applyState();
+        // A blocked start stops both timers, while a fast unblock can happen
+        // before the hook's watchdog resets and re-announces hookReady. Always
+        // restart the keepalive on the unblocked path so the hook cannot time
+        // out and restore native audio shortly after re-enabling.
+        ensurePageBridgeHeartbeat();
         initWhenReady();
     } catch (e) {
         if (tc.settings.debugMode) log(`start() storage read failed: ${e && e.message}`, 2);
@@ -2466,13 +2506,26 @@ window.addEventListener("message", (event) => {
         return;
     }
 
+    if (data.command === "hookReset") {
+        // The MAIN-world hook's watchdog restored native audio and dropped
+        // its bridge token (for example during a throttled-tab heartbeat
+        // gap). Drop our cached handshake state and re-send immediately so it
+        // re-adopts this token and re-applies extension state.
+        tc.vars.pageHookReady = false;
+        lastSyncedPageAudioState = null;
+        stopPageBridgeHandshakeRetry();
+        if (controlProfileReady && !tc.vars.isBlocked) syncPageAudioHook();
+        return;
+    }
+
     if (data.command === "hookReady") {
         // The MAIN-world hook answered our handshake: injection definitively
         // succeeded (a CSP-blocked fallback script would never announce).
         // Start the keepalive heartbeat so the hook's watchdog can detect
         // extension reloads even on idle pages (stops on disable/block).
         tc.vars.pageHookReady = true;
-        ensurePageBridgeHeartbeat();
+        stopPageBridgeHandshakeRetry();
+        if (!tc.vars.isBlocked) ensurePageBridgeHeartbeat();
         return;
     }
 

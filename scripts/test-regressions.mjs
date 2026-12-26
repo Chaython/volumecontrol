@@ -150,6 +150,10 @@ test('"www.<suffix>" entries can no longer swallow every project subdomain', () 
 function createPageSandbox() {
     const messageListeners = [];
     const posted = [];
+    const intervals = new Map();
+    const timeouts = new Map();
+    const clock = { now: 1700000000000 };
+    let nextTimerId = 1;
     const win = {
         AudioNode: { prototype: { connect: function connect() {}, disconnect: function disconnect() {} } },
         AudioContext: { prototype: { createMediaElementSource: function createMediaElementSource() {} } },
@@ -171,17 +175,33 @@ function createPageSandbox() {
         document: documentStub,
         MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } },
         console: { log() {}, warn() {}, error() {} },
-        setTimeout: () => 0,
-        clearTimeout: () => {},
-        setInterval: () => 0,
-        clearInterval: () => {},
-        Date,
+        setTimeout(fn, ms) {
+            const id = nextTimerId++;
+            timeouts.set(id, { fn, ms });
+            return id;
+        },
+        clearTimeout(id) { timeouts.delete(id); },
+        setInterval(fn, ms) {
+            const id = nextTimerId++;
+            intervals.set(id, { fn, ms });
+            return id;
+        },
+        clearInterval(id) { intervals.delete(id); },
+        // Only Date.now() is used by the hook; keep it controllable so the
+        // heartbeat watchdog can be tested without real-time sleeping.
+        Date: { now: () => clock.now },
         URL,
         crypto: { getRandomValues: (a) => a }
     };
     sandbox.globalThis = sandbox;
     vm.createContext(sandbox);
-    return { sandbox, win, messageListeners, posted };
+    const runIntervals = () => {
+        for (const [id, timer] of Array.from(intervals)) {
+            if (!intervals.has(id)) continue;
+            timer.fn();
+        }
+    };
+    return { sandbox, win, messageListeners, posted, intervals, timeouts, clock, runIntervals };
 }
 
 function setStateEvent(win, overrides = {}) {
@@ -338,6 +358,381 @@ test('C1: after an unvalidated message, a fresh valid handshake re-adopts (recov
     // A fresh valid handshake with the real token must still adopt and answer hookReady.
     handleBridgeMessage(setStateEvent(win, { handshake: true, token: 'token-a' }));
     assert.equal(posted.filter(m => m.command === 'hookReady').length, 1, 'fresh valid handshake adopts after an unvalidated message');
+});
+
+// ---- 12. Bridge reload recovery (hook watchdog + content-script retry) ----
+
+test('disabled bridge keeps watchdog alive and recovers a stale-token content-script reload', () => {
+    const { sandbox, win, messageListeners, posted, intervals, clock, runIntervals } = createPageSandbox();
+    vm.runInContext(hookSource, sandbox, { filename: 'page-audio-hook.js' });
+    const handleBridgeMessage = messageListeners[0];
+    const tokenA = 'a'.repeat(32);
+    const tokenB = 'b'.repeat(32);
+    const tokenC = 'c'.repeat(32);
+    const restrictionMessages = () => posted.filter(m => m.command === 'pageRestrictionChanged');
+
+    handleBridgeMessage(setStateEvent(win, { handshake: true, token: tokenA }));
+    assert.equal(posted.filter(m => m.command === 'hookReady').length, 1);
+    const restrictionCount = restrictionMessages().length;
+    assert.ok(restrictionCount >= 1, 'initial handshake publishes the restriction aggregate');
+    handleBridgeMessage(setStateEvent(win, { token: tokenA }));
+    assert.equal(restrictionMessages().length, restrictionCount,
+        'matching-token syncs do not republish the aggregate');
+
+    // Disable/block the site: the token remains active while the controller
+    // is still connected, and the lightweight watchdog must stay installed.
+    handleBridgeMessage(setStateEvent(win, { token: tokenA, enabled: false }));
+    assert.ok(Array.from(intervals.values()).some(t => t.ms === 2000),
+        'disabled state keeps the heartbeat watchdog running');
+    assert.equal(posted.filter(m => m.command === 'hookReset').length, 0);
+
+    // A reloaded content script uses a new token; while the old bridge is
+    // still active (and within the watchdog timeout) it must still be rejected
+    // (preserves C1 active-bridge protection).
+    handleBridgeMessage(setStateEvent(win, { handshake: true, token: tokenB, dB: 10 }));
+    assert.equal(posted.filter(m => m.token === tokenB).length, 0,
+        'mismatched token remains rejected while the active bridge lives');
+    assert.equal(posted.filter(m => m.command === 'hookReady').length, 1);
+
+    // A heartbeat from the still-live old controller postpones the reset.
+    clock.now += 9000;
+    handleBridgeMessage({
+        source: win,
+        data: { source: BRIDGE_SOURCE, target: BRIDGE_TARGET, token: tokenA, command: 'heartbeat' }
+    });
+    runIntervals();
+    assert.equal(posted.filter(m => m.command === 'hookReset').length, 0,
+        'live heartbeat keeps the bridge token alive');
+
+    // The old controller is gone: watchdog restores native behavior and
+    // announces hookReset with the old token before dropping it.
+    clock.now += 10001;
+    runIntervals();
+    const resets = posted.filter(m => m.command === 'hookReset');
+    assert.equal(resets.length, 1);
+    assert.equal(resets[0].token, tokenA);
+
+    // The reloaded content script's retry now adopts its token, gets hookReady
+    // again, and receives the restriction aggregate republished for the new
+    // controller token.
+    const beforeAdopt = restrictionMessages().length;
+    handleBridgeMessage(setStateEvent(win, { handshake: true, token: tokenB, dB: 10 }));
+    const ready = posted.filter(m => m.command === 'hookReady');
+    assert.equal(ready.length, 2, 'recovered handshake announces hookReady again');
+    assert.equal(ready.at(-1).token, tokenB);
+    assert.ok(restrictionMessages().length > beforeAdopt,
+        'token adoption republishes the restriction aggregate');
+    assert.equal(restrictionMessages().at(-1).token, tokenB);
+
+    // C1 remains intact after recovery: another mismatched handshake cannot
+    // replace the newly active token.
+    handleBridgeMessage(setStateEvent(win, { handshake: true, token: tokenC }));
+    assert.equal(posted.filter(m => m.token === tokenC).length, 0);
+});
+
+test('content script retries an unacknowledged handshake and immediately re-handshakes on hookReset', () => {
+    const syncStart = csSource.indexOf('let lastSyncedPageAudioState = null;');
+    const syncEnd = csSource.indexOf('function disableIsolatedTruePeak(reason) {', syncStart);
+    const timerStart = csSource.indexOf('let pageBridgeHeartbeatInterval = null;');
+    const timerEnd = csSource.indexOf('function resumeAudioContext() {', timerStart);
+    const listenerStart = csSource.indexOf('// Listen for requests from the page-audio hook');
+    const listenerEnd = csSource.indexOf('// Keep content script state in sync', listenerStart);
+    assert.ok(syncStart >= 0 && syncEnd > syncStart, 'syncPageAudioHook section must exist');
+    assert.ok(timerStart >= 0 && timerEnd > timerStart, 'bridge timer helpers must exist');
+    assert.ok(listenerStart >= 0 && listenerEnd > listenerStart, 'bridge message listener must exist');
+
+    const posted = [];
+    const retryTimeouts = new Map();
+    const heartbeatIntervals = new Map();
+    let nextTimerId = 1;
+    let messageHandler = null;
+    const win = {
+        location: { href: 'https://example.com/watch' },
+        addEventListener(type, handler) {
+            if (type === 'message') messageHandler = handler;
+        },
+        postMessage(msg) { posted.push(msg); }
+    };
+    const tc = {
+        vars: {
+            pageHookReady: false,
+            isBlocked: false,
+            dB: 12,
+            mono: true,
+            muted: false,
+            normalizerEnabled: true,
+            normalizerPeakDb: -Infinity,
+            normalizerGainDb: 0
+        },
+        settings: {
+            debugMode: false,
+            normalizerConfig: { mode: 'music', targetDb: -16, maxBoostDb: 12, ceilingDb: -1, responseMs: 600 },
+            forceDrmCapture: false,
+            forceCorsCapture: false,
+            debugRouteMode: 'auto'
+        }
+    };
+    const context = {
+        window: win,
+        tc,
+        PAGE_BRIDGE_SOURCE: BRIDGE_SOURCE,
+        PAGE_BRIDGE_TARGET: BRIDGE_TARGET,
+        PAGE_BRIDGE_TOKEN: 'test-token',
+        PAGE_BRIDGE_HEARTBEAT_MS: 3000,
+        BRIDGE_VERSION: 3,
+        controlProfileReady: true,
+        profileControlUrl: '',
+        normalizeDb(v) {
+            const n = Math.round(Number(v));
+            return Number.isFinite(n) ? n : 0;
+        },
+        isTopFrame: () => true,
+        start() {},
+        runtimeSendMessage: () => Promise.resolve(),
+        invalidateBoostLimitCache() {},
+        reportFrameBoostLimit() {},
+        setTimeout(fn, ms) {
+            const id = nextTimerId++;
+            retryTimeouts.set(id, { fn, ms });
+            return id;
+        },
+        clearTimeout(id) { retryTimeouts.delete(id); },
+        setInterval(fn, ms) {
+            const id = nextTimerId++;
+            heartbeatIntervals.set(id, { fn, ms });
+            return id;
+        },
+        clearInterval(id) { heartbeatIntervals.delete(id); }
+    };
+    const script = csSource.slice(syncStart, syncEnd) + '\n' +
+        csSource.slice(timerStart, timerEnd) + '\n' +
+        csSource.slice(listenerStart, listenerEnd);
+    vm.runInNewContext(script, context, { filename: 'cs-bridge-harness.js' });
+    assert.equal(typeof messageHandler, 'function', 'content script registers bridge listener');
+
+    const dispatch = (data) => messageHandler({ source: win, data });
+    const runNextTimeout = () => {
+        const [id, timer] = retryTimeouts.entries().next().value;
+        retryTimeouts.delete(id);
+        timer.fn();
+    };
+
+    context.syncPageAudioHook();
+    assert.equal(posted.length, 1, 'initial sync posts one setState handshake');
+    assert.equal(posted[0].command, 'setState');
+    assert.equal(posted[0].handshake, true);
+    assert.equal(posted[0].token, 'test-token');
+    assert.equal(posted[0].enabled, true);
+    assert.equal(posted[0].dB, 12);
+    assert.equal(posted[0].mono, true);
+    assert.equal(retryTimeouts.size, 1, 'unacknowledged handshake schedules a retry');
+
+    context.syncPageAudioHook();
+    assert.equal(posted.length, 1, 'unchanged state remains deduped while awaiting hookReady');
+
+    runNextTimeout();
+    assert.equal(posted.length, 2, 'retry re-sends the handshake');
+    assert.equal(posted.at(-1).command, 'setState');
+    assert.equal(posted.at(-1).handshake, true);
+    assert.equal(retryTimeouts.size, 1, 'retry continues until hookReady arrives');
+
+    dispatch({
+        source: BRIDGE_TARGET,
+        target: BRIDGE_SOURCE,
+        token: 'test-token',
+        command: 'hookReady'
+    });
+    assert.equal(tc.vars.pageHookReady, true);
+    assert.equal(retryTimeouts.size, 0, 'hookReady clears the handshake retry');
+    assert.equal(heartbeatIntervals.size, 1, 'hookReady starts the keepalive heartbeat');
+    assert.equal(posted.at(-1).command, 'heartbeat');
+
+    // Watchdog reset from the page hook: drop cached handshake state, resend
+    // immediately, and keep retrying until the re-handshake is acknowledged.
+    const beforeReset = posted.length;
+    dispatch({
+        source: BRIDGE_TARGET,
+        target: BRIDGE_SOURCE,
+        token: 'test-token',
+        command: 'hookReset'
+    });
+    assert.equal(tc.vars.pageHookReady, false);
+    assert.equal(posted.length, beforeReset + 1);
+    assert.equal(posted.at(-1).command, 'setState');
+    assert.equal(posted.at(-1).handshake, true);
+    assert.equal(retryTimeouts.size, 1);
+
+    context.stopPageBridgeTimers();
+    assert.equal(heartbeatIntervals.size, 0);
+    assert.equal(retryTimeouts.size, 0);
+
+    // A blocked page stays silent on hookReset and must not re-handshake.
+    tc.vars.isBlocked = true;
+    const blockedCount = posted.length;
+    dispatch({
+        source: BRIDGE_TARGET,
+        target: BRIDGE_SOURCE,
+        token: 'test-token',
+        command: 'hookReset'
+    });
+    assert.equal(posted.length, blockedCount, 'blocked content script does not re-handshake');
+    assert.equal(retryTimeouts.size, 0);
+
+    // Wrong-token messages cannot reset the bridge state.
+    tc.vars.isBlocked = false;
+    tc.vars.pageHookReady = true;
+    const forgedCount = posted.length;
+    dispatch({
+        source: BRIDGE_TARGET,
+        target: BRIDGE_SOURCE,
+        token: 'forged-token',
+        command: 'hookReset'
+    });
+    assert.equal(tc.vars.pageHookReady, true);
+    assert.equal(posted.length, forgedCount);
+
+    dispatch({
+        source: BRIDGE_TARGET,
+        target: BRIDGE_SOURCE,
+        token: 'test-token',
+        command: 'requestState'
+    });
+    assert.equal(posted.at(-2).command, 'setState');
+    assert.equal(posted.at(-1).command, 'heartbeat');
+    assert.equal(heartbeatIntervals.size, 1);
+    context.stopPageBridgeTimers();
+});
+
+test('content script restarts the page bridge heartbeat after a blocked page is unblocked', async () => {
+    const startStart = csSource.indexOf('async function start() {');
+    const startEnd = csSource.indexOf('\nstart();', startStart);
+    assert.ok(startStart >= 0 && startEnd > startStart, 'start() section must exist');
+
+    let storage = {
+        fqdns: ['example.com'],
+        whitelist: [],
+        whitelistMode: false,
+        whitelistSeparatedV1: true,
+        siteSettings: {},
+        siteNormalizerSettings: {},
+        normalizerDefaultEnabled: false,
+        siteDebugSettings: {},
+        siteDebugSettingsSeparatedV1: false,
+        debugMode: false,
+        forceDrmCapture: false,
+        forceCorsCapture: false,
+        debugRouteMode: 'auto',
+        normalizerConfig: { mode: 'adaptive', targetDb: -16, maxBoostDb: 12, ceilingDb: -1, responseMs: 600 },
+        legacyTwitchDefaultsPurged: true
+    };
+    const counts = { applyState: 0, stopTimers: 0, heartbeat: 0, init: 0 };
+    const tc = {
+        vars: {
+            normalizerConfig: null,
+            normalizerGainDb: 0,
+            musicLevelState: null,
+            normalizerPeakDb: -Infinity,
+            normalizerEnabled: false,
+            isBlocked: false,
+            dB: 0,
+            requestedDb: 0,
+            mono: false,
+            muted: false
+        },
+        settings: { debugMode: false, normalizerConfig: null }
+    };
+    const context = {
+        browserAPI: {},
+        tc,
+        DEFAULT_NORMALIZER_CONFIG: {},
+        storageGet: async () => storage,
+        resolveControlUrl: async () => 'https://example.com/watch',
+        isTopFrame: () => true,
+        extractRootDomain: url => { try { return new URL(url).hostname; } catch (e) { return null; } },
+        applyEffectiveDebugSettings: () => null,
+        normalizeNormalizerConfig: value => value,
+        getSiteSettingsKey: () => null,
+        isUrlRememberedByEntry: () => false,
+        isUrlBlockedByEntries: (url, entries) => entries.some(entry => url.includes(entry)),
+        normalizeDb: value => value,
+        log: () => {},
+        applyState: () => { counts.applyState++; },
+        stopPageBridgeTimers: () => { counts.stopTimers++; },
+        stopFrameReporting: () => {},
+        stopBoostLimitObserver: () => {},
+        setupBoostLimitObserver: () => {},
+        startFrameReporting: () => {},
+        ensurePageBridgeHeartbeat: () => { counts.heartbeat++; },
+        initWhenReady: () => { counts.init++; }
+    };
+    const script = 'let startGeneration = 0;\n' +
+        'let controlProfileReady = false;\n' +
+        'let profileControlUrl = "";\n' +
+        csSource.slice(startStart, startEnd) +
+        '\nthis.start = start;';
+    vm.runInNewContext(script, context, { filename: 'cs-start-harness.js' });
+
+    await context.start();
+    assert.equal(tc.vars.isBlocked, true);
+    assert.equal(counts.applyState, 1);
+    assert.equal(counts.stopTimers, 1);
+    assert.equal(counts.heartbeat, 0, 'blocked start must not start the heartbeat');
+    assert.equal(counts.init, 0);
+
+    storage = { ...storage, fqdns: [] };
+    await context.start();
+    assert.equal(tc.vars.isBlocked, false);
+    assert.equal(counts.applyState, 2);
+    assert.equal(counts.heartbeat, 1, 'unblocked start must restart the page bridge heartbeat');
+    assert.equal(counts.init, 1);
+});
+
+test('hook preserves and chains page history wrappers across enable and exclusion', async () => {
+    const { sandbox, win, messageListeners, posted } = createPageSandbox();
+    const calls = [];
+    const pagePushState = function pagePushState() {
+        calls.push({ method: 'pushState', receiver: this, args: Array.from(arguments) });
+        return 'page-push';
+    };
+    const pageReplaceState = function pageReplaceState() {
+        calls.push({ method: 'replaceState', receiver: this, args: Array.from(arguments) });
+        return 'page-replace';
+    };
+    win.history.pushState = pagePushState;
+    win.history.replaceState = pageReplaceState;
+    vm.runInContext(hookSource, sandbox, { filename: 'page-audio-hook.js' });
+    const handleBridgeMessage = messageListeners[0];
+    const token = 'p'.repeat(32);
+
+    handleBridgeMessage(setStateEvent(win, { handshake: true, token }));
+    assert.equal(win.history.pushState.name, 'patchedHistoryMethod');
+    assert.equal(win.history.replaceState.name, 'patchedHistoryMethod');
+
+    assert.equal(win.history.pushState({ page: 1 }, '', '/next'), 'page-push');
+    assert.equal(win.history.replaceState({ page: 2 }, '', '/current'), 'page-replace');
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].receiver, win.history, 'page wrapper keeps the History receiver');
+    assert.deepEqual(calls[0].args, [{ page: 1 }, '', '/next']);
+    assert.deepEqual(calls[1].args, [{ page: 2 }, '', '/current']);
+    await Promise.resolve();
+    const navMessages = posted.filter(m => m.command === 'locationChanged');
+    assert.equal(navMessages.length, 2, 'hook still announces SPA navigation');
+
+    // Excluding restores the page's own wrappers rather than clobbering
+    // them with the native History methods.
+    handleBridgeMessage(setStateEvent(win, { token, enabled: false }));
+    assert.equal(win.history.pushState, pagePushState);
+    assert.equal(win.history.replaceState, pageReplaceState);
+
+    // A page wrapper installed after our wrapper must survive disable.
+    handleBridgeMessage(setStateEvent(win, { token, enabled: true }));
+    const newerPushState = function newerPushState() {};
+    const newerReplaceState = function newerReplaceState() {};
+    win.history.pushState = newerPushState;
+    win.history.replaceState = newerReplaceState;
+    handleBridgeMessage(setStateEvent(win, { token, enabled: false }));
+    assert.equal(win.history.pushState, newerPushState);
+    assert.equal(win.history.replaceState, newerReplaceState);
 });
 
 // ---- 6. Source-level invariants (internal one-liners that cannot be ------

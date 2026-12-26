@@ -68,7 +68,10 @@ function createMemoryEntry(domain, settings, onRemove, onUpdate, onRename) {
             info.value = domain;
             return;
         }
-        if (typeof onRename === 'function') await onRename(domain, newName);
+        if (typeof onRename === 'function') {
+            const result = await onRename(domain, newName);
+            if (result && result.ok === false) info.value = domain;
+        }
     };
     info.addEventListener('blur', commitRename);
     info.addEventListener('keydown', (e) => {
@@ -203,7 +206,10 @@ function createDebugEntry(domain, settings, onRemove, onUpdate, onRename) {
             info.value = domain;
             return;
         }
-        if (typeof onRename === 'function') await onRename(domain, newName);
+        if (typeof onRename === 'function') {
+            const result = await onRename(domain, newName);
+            if (result && result.ok === false) info.value = domain;
+        }
     };
     info.addEventListener('blur', commitRename);
     info.addEventListener('keydown', (e) => {
@@ -345,6 +351,7 @@ async function renderMemoryList() {
                     alert('That entry was changed elsewhere; refreshing list.');
                     renderMemoryList();
                 }
+                return result;
             });
 
             container.appendChild(entry);
@@ -417,6 +424,11 @@ async function renderDebugList() {
                 if (result && result.reason === "exists") {
                     alert('A debug override for that site/path already exists.');
                 }
+                if (result && result.reason === "missing") {
+                    alert('That entry was changed elsewhere; refreshing list.');
+                    renderDebugList();
+                }
+                return result;
             });
             container.appendChild(entry);
         }
@@ -513,6 +525,25 @@ function getSuggestedShortcut(commandName) {
     }
 }
 
+// Split a browser command shortcut into display tokens. A literal "+" key is
+// serialized as an extra trailing plus (e.g. "Ctrl++"), so collapse it to a
+// placeholder before splitting on separators.
+function splitShortcutKeys(shortcut) {
+    const raw = String(shortcut || '').trim();
+    if (!raw) return [];
+    const PLUS_TOKEN = '\u0000plus';
+    let normalized = raw;
+    if (normalized === '+') {
+        normalized = PLUS_TOKEN;
+    } else if (normalized.endsWith('++')) {
+        normalized = normalized.slice(0, -1) + PLUS_TOKEN;
+    }
+    return normalized.split('+')
+        .map(part => part.trim())
+        .filter(Boolean)
+        .map(part => part === PLUS_TOKEN ? '+' : part);
+}
+
 // Render the list of keyboard shortcuts using commands.getAll().
 // Each row shows the action description and the current key combo as keycaps.
 async function renderShortcuts() {
@@ -559,10 +590,10 @@ async function renderShortcuts() {
 
         const keys = document.createElement('div');
         keys.className = 'shortcut-keys';
-        if (cmd.shortcut) {
+        const parts = splitShortcutKeys(cmd.shortcut);
+        if (parts.length) {
             // chrome.commands returns shortcuts like "Alt+Shift+Up".
-            // Split on "+" and render each part as a keycap with separators.
-            const parts = cmd.shortcut.split('+');
+            // Render each token as a keycap, including a literal "+" key.
             parts.forEach((part, i) => {
                 if (i > 0) {
                     const sep = document.createElement('span');
@@ -572,7 +603,7 @@ async function renderShortcuts() {
                 }
                 const kbd = document.createElement('span');
                 kbd.className = 'keycap';
-                kbd.textContent = part.trim();
+                kbd.textContent = part;
                 keys.appendChild(kbd);
             });
         } else {
@@ -611,6 +642,7 @@ async function openShortcutsPage() {
 
 async function restoreShortcutDefaults() {
     if (!isFirefoxBrowser() || !browserApi.commands || typeof browserApi.commands.reset !== 'function') return;
+    if (!window.confirm('Restore all keyboard shortcuts to their default assignments?')) return;
     const button = document.getElementById('restoreShortcutDefaults');
     if (button) {
         button.disabled = true;

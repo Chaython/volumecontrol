@@ -59,9 +59,9 @@ jobs:
         run: npm ci
 
       # The committed root userscript is the release-quality canonical artifact.
-      # Keep GitHub Pages in sync with it; do not regenerate/replace it from the
-      # template during CI, which can publish an older or less complete copy.
-      - name: Sync canonical Tampermonkey userscript for regression tests
+      # Verify the committed GitHub Pages copy matches it without overwriting
+      # the copy, so a stale published artifact fails CI instead of being masked.
+      - name: Verify committed Tampermonkey userscript copies match
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -70,17 +70,21 @@ jobs:
           if (-not (Test-Path -LiteralPath $canonical)) {
               throw "Canonical Tampermonkey userscript is missing: $canonical"
           }
-          New-Item -ItemType Directory -Path (Split-Path -Parent $published) -Force | Out-Null
-          Copy-Item -LiteralPath $canonical -Destination $published -Force
+          if (-not (Test-Path -LiteralPath $published)) {
+              throw "Published Tampermonkey userscript is missing: $published"
+          }
           $canonicalHash = (Get-FileHash -LiteralPath $canonical -Algorithm SHA256).Hash
           $publishedHash = (Get-FileHash -LiteralPath $published -Algorithm SHA256).Hash
           if ($canonicalHash -ne $publishedHash) {
               throw "GitHub Pages userscript does not match the canonical Tampermonkey script."
           }
-          Write-Host "Canonical userscript synchronized ($canonicalHash)."
+          Write-Host "Committed userscripts match ($canonicalHash)."
 
       - name: Verify canonical Tampermonkey userscript matches source
         run: node scripts/build-userscript.mjs --check
+
+      - name: Verify minified userscript artifacts match source
+        run: node scripts/minify-userscript.mjs --check
 
       - name: Run regression tests
         run: npm test
@@ -195,9 +199,9 @@ jobs:
       - name: Install pinned dependencies
         run: npm ci
 
-      # Keep the compatibility matrix testing the canonical release-quality
-      # userscript, just like the primary build job.
-      - name: Sync canonical Tampermonkey userscript for regression tests
+      # Keep the compatibility matrix testing the committed canonical and
+      # published artifacts, just like the primary build job.
+      - name: Verify committed Tampermonkey userscript copies match
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -206,17 +210,21 @@ jobs:
           if (-not (Test-Path -LiteralPath $canonical)) {
               throw "Canonical Tampermonkey userscript is missing: $canonical"
           }
-          New-Item -ItemType Directory -Path (Split-Path -Parent $published) -Force | Out-Null
-          Copy-Item -LiteralPath $canonical -Destination $published -Force
+          if (-not (Test-Path -LiteralPath $published)) {
+              throw "Published Tampermonkey userscript is missing: $published"
+          }
           $canonicalHash = (Get-FileHash -LiteralPath $canonical -Algorithm SHA256).Hash
           $publishedHash = (Get-FileHash -LiteralPath $published -Algorithm SHA256).Hash
           if ($canonicalHash -ne $publishedHash) {
               throw "GitHub Pages userscript does not match the canonical Tampermonkey script."
           }
-          Write-Host "Canonical userscript synchronized ($canonicalHash)."
+          Write-Host "Committed userscripts match ($canonicalHash)."
 
       - name: Verify canonical Tampermonkey userscript matches source
         run: node scripts/build-userscript.mjs --check
+
+      - name: Verify minified userscript artifacts match source
+        run: node scripts/minify-userscript.mjs --check
 
       - name: Run regression suite
         run: npm test

@@ -12,6 +12,7 @@ on:
       - "manifest.json"
       - "website/src/components/demo/popup.css"
       - "scripts/build-userscript.mjs"
+      - "scripts/minify-userscript.mjs"
       - "scripts/test-userscript.mjs"
       - "scripts/test-eme-simulation.mjs"
       - "scripts/test-regressions.mjs"
@@ -19,6 +20,7 @@ on:
       - "scripts/test-list-removal.mjs"
       - "website/public/tampermonkey/test-harness.html"
       - "package.json"
+      - "package-lock.json"
       - ".github/workflows/userscript.yml"
   pull_request:
     paths:
@@ -27,6 +29,7 @@ on:
       - "manifest.json"
       - "website/src/components/demo/popup.css"
       - "scripts/build-userscript.mjs"
+      - "scripts/minify-userscript.mjs"
       - "scripts/test-userscript.mjs"
       - "scripts/test-eme-simulation.mjs"
       - "scripts/test-regressions.mjs"
@@ -34,6 +37,7 @@ on:
       - "scripts/test-list-removal.mjs"
       - "website/public/tampermonkey/test-harness.html"
       - "package.json"
+      - "package-lock.json"
       - ".github/workflows/userscript.yml"
 
 permissions:
@@ -63,6 +67,7 @@ jobs:
       - name: Verify generated and published userscripts match source
         run: |
           node scripts/build-userscript.mjs --check
+          node scripts/minify-userscript.mjs --check
           cmp -s tampermonkey/volume-control.user.js website/public/tampermonkey/volume-control.user.js
 
       - name: Run userscript relay, DRM/CORS, and safety tests

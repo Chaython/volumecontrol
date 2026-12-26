@@ -92,6 +92,10 @@ jobs:
                               'scripts/build.ps1',
                               'scripts/minify.mjs',
                               'scripts/build-userscript.mjs',
+                              'scripts/minify-userscript.mjs',
+                              'scripts/bundle-true-peak.mjs',
+                              'scripts/true-peak-lookahead.mjs',
+                              'scripts/audio-peak-lab.mjs',
                               'website/src/components/demo/popup.css'
                           )
                       }

@@ -830,6 +830,105 @@ test('seeking clears stale automatic boost immediately on captured audio routes'
         'isolated captured media seeks reset gain before next 100ms sample');
 });
 
+test('pause and idle keep protective attenuation but discard stale positive automatic boost', () => {
+    const source = readFileSync(join(root, 'page-audio-hook.js'), 'utf8');
+    const helperStart = source.indexOf('    function discardStalePositiveNormalizerGain(route) {');
+    const helperEnd = source.indexOf('    function wireMediaRoute(route) {', helperStart);
+    assert.ok(helperStart >= 0 && helperEnd > helperStart, 'pause/idle gain reset helper must exist');
+    const helper = source.slice(helperStart, helperEnd);
+    const applyStart = source.indexOf('    function applyMediaElementState(element, options = {}) {');
+    const applyEnd = source.indexOf('    function detachMediaElementListeners(element) {', applyStart);
+    assert.ok(applyStart >= 0 && applyEnd > applyStart, 'applyMediaElementState must exist');
+
+    const element = { paused: true, ended: false };
+    const entry = { baseVolume: 1 };
+    const route = {
+        normalizerGainDb: 12,
+        musicLevelState: { rmsDb: -28, peakDb: -18 },
+        meterPeakDb: -6,
+        sourceGainResetPending: false,
+        outputConnected: true,
+        muteNative: false,
+        sourceKind: 'mediaElement'
+    };
+    const mediaRoutes = new Map([[element, route]]);
+    const state = { normalizerEnabled: true, extensionActive: true, enabled: true };
+    let wireCalls = 0;
+    const apply = runInNewContext('(() => {\n' + helper + '\n' + source.slice(applyStart, applyEnd) +
+        '\nreturn applyMediaElementState;\n})()', {
+        element,
+        state,
+        mediaRoutes,
+        isMediaElement: value => value === element,
+        getMediaState: () => entry,
+        effectiveGain: () => 1,
+        resetDirectMediaStreamRoute: () => {},
+        setNativeVolume: () => {},
+        isMediaPlaying: el => !el.paused && !el.ended,
+        isAudibleMediaElement: () => true,
+        wireMediaRoute: () => { wireCalls++; },
+        nativeVolumeForBase: (el, base) => base,
+        scheduleMediaRouteRecovery: () => {},
+        mediaNeedsAudioRoute: () => true,
+        ensureMediaRoute: () => route,
+        writeFallbackVolume: () => {}
+    });
+
+    apply(element);
+    assert.equal(route.normalizerGainDb, 0, 'idle existing route drops stale positive boost');
+    assert.equal(route.musicLevelState, null, 'idle existing route starts fresh loudness history');
+    assert.equal(route.meterPeakDb, -Infinity);
+    assert.equal(route.sourceGainResetPending, true, 'AudioParam resets before resume');
+    assert.equal(wireCalls, 1);
+
+    route.normalizerGainDb = -12;
+    route.musicLevelState = { rmsDb: -4 };
+    route.meterPeakDb = -3;
+    route.sourceGainResetPending = false;
+    apply(element);
+    assert.equal(route.normalizerGainDb, -12, 'idle route must retain protective attenuation');
+    assert.equal(route.musicLevelState, null);
+    assert.equal(route.sourceGainResetPending, true);
+
+    route.normalizerGainDb = 8;
+    route.musicLevelState = { rmsDb: -30 };
+    route.meterPeakDb = -8;
+    route.sourceGainResetPending = false;
+    state.normalizerEnabled = false;
+    apply(element);
+    assert.equal(route.normalizerGainDb, 8, 'Normalize-off playback remains untouched');
+
+    // The pause event itself must also arm the reset so a quick pause/resume
+    // cannot resume with stale positive gain before an idle state sync arrives.
+    const suspendStart = source.indexOf('            const suspendWhenIdle = () => {');
+    const suspendEnd = source.indexOf('            const applyOnVolumeChange = () => {', suspendStart);
+    assert.ok(suspendStart >= 0 && suspendEnd > suspendStart, 'pause handler must exist');
+    const pauseElement = {};
+    const pauseRoute = {
+        normalizerGainDb: 10,
+        musicLevelState: { rmsDb: -26 },
+        meterPeakDb: -5,
+        sourceGainResetPending: false
+    };
+    const pauseRoutes = new Map([[pauseElement, pauseRoute]]);
+    const timers = [];
+    const suspendWhenIdle = runInNewContext('(() => {\n' + helper + '\n' +
+        source.slice(suspendStart, suspendEnd) + '\nreturn suspendWhenIdle;\n})()', {
+        element: pauseElement,
+        mediaRoutes: pauseRoutes,
+        state: { normalizerEnabled: true, extensionActive: true, enabled: true },
+        setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+        suspendMediaContextIfIdle: () => {}
+    });
+    suspendWhenIdle();
+    assert.equal(pauseRoute.normalizerGainDb, 0, 'pause discards stale positive boost immediately');
+    assert.equal(pauseRoute.musicLevelState, null);
+    assert.equal(pauseRoute.meterPeakDb, -Infinity);
+    assert.equal(pauseRoute.sourceGainResetPending, true);
+    assert.equal(timers.length, 1);
+    assert.equal(timers[0].ms, 250);
+});
+
 test('isolated fallback stops unsafe automatic boost when two captured sources play', () => {
     const source = readFileSync(join(root, 'cs.js'), 'utf8');
     const start = source.indexOf('function activeIsolatedMediaCount(pendingElement = null) {');
@@ -1183,6 +1282,15 @@ test('daily prerelease compares against stable releases and ignores test-only sc
     assert.match(source, /'LICENSE'/);
     assert.match(source, /'scripts\/build\.ps1'/);
     assert.match(source, /'scripts\/minify\.mjs'/);
+    for (const file of [
+        'scripts/build-userscript.mjs',
+        'scripts/minify-userscript.mjs',
+        'scripts/bundle-true-peak.mjs',
+        'scripts/true-peak-lookahead.mjs',
+        'scripts/audio-peak-lab.mjs'
+    ]) {
+        assert.ok(source.includes(`'${file}'`), `daily prerelease releasable files must include ${file}`);
+    }
     assert.doesNotMatch(source, /\$_ -like 'scripts\/\*'/);
 });
 
@@ -1440,7 +1548,7 @@ test('MAIN hook preflights early WebAudio but restores page APIs on exclusion', 
     const source = readFileSync(join(root, 'page-audio-hook.js'), 'utf8');
     assert.match(source, /patchAudioNodeRouting\(\);\s*\n\s*window\.addEventListener\("message", handleBridgeMessage\)/);
     assert.match(source, /function restorePatchedPageApis\(\)/);
-    assert.match(source, /if \(!state\.enabled\) restorePatchedPageApis\(\)/);
+    assert.match(source, /if \(!state\.enabled\) \{\s*restorePatchedPageApis\(\);[\s\S]*?ensureHeartbeatWatchdog\(\);\s*\}/);
     assert.match(source, /bridgeToken = null/);
     assert.match(source, /if \(!isHandshake \|\| state\.extensionActive\) return;/);
 });
@@ -1562,9 +1670,10 @@ test('detached isolated media retains volume and mute updates while playing', ()
     };
     const records = [];
     const vars = {
-        knownMediaElements: new Set([detached]), isBlocked: false,
-        muted: false, dB: -12, normalizerEnabled: false
+        knownMediaElements: new Set([detached]), mediaElements: new Set([detached]),
+        isBlocked: false, muted: false, dB: -12, normalizerEnabled: false
     };
+    let emeResets = 0;
     const sandbox = {
         tc: { vars, settings: { debugMode: false } },
         enforceBoostLimit: () => {}, syncPageAudioHook: () => {},
@@ -1581,6 +1690,7 @@ test('detached isolated media retains volume and mute updates while playing', ()
         },
         connectOutput: () => {},
         suspendAudioContextIfIdle: () => {},
+        resetEmePending: () => { emeResets++; },
         setTimeout: () => 1
     };
     const funcs = runInNewContext('(function () {\n' +
@@ -1605,6 +1715,9 @@ test('detached isolated media retains volume and mute updates while playing', ()
     vars.muted = false;
     funcs.applyState();
     assert.equal(vars.knownMediaElements.has(detached), false);
+    assert.equal(vars.mediaElements.has(detached), false,
+        'idle detached element must be dropped from every strong tracking set');
+    assert.equal(emeResets, 1, 'dropped element must not keep stale EME proof state');
     assert.equal(records.at(-1)[0], 'restore',
         'idle detached fallback must be restored before tracking stops');
 });
@@ -1643,6 +1756,41 @@ test('live exclusion restores isolated fallback state before teardown', () => {
     assert.match(source, /if \(blocked\) \{[\s\S]*lastSyncedPageAudioState = null;[\s\S]*applyState\(\);[\s\S]*stopPageBridgeTimers\(\)/);
     assert.match(source, /const gain = isEnabled \? \(tc\.vars\.muted \? 0 : getGainValue\(tc\.vars\.dB\)\) : 1/);
     assert.match(source, /isEnabled && tc\.vars\.muted/);
+
+    const stateStart = source.indexOf('function applyState() {');
+    const stateEnd = source.indexOf('function configureIsolatedLimiter() {', stateStart);
+    assert.ok(stateStart >= 0 && stateEnd > stateStart);
+    const fallback = { isConnected: true, paused: false, ended: false,
+        dataset: { vcFallback: 'true', vcFallbackReason: 'cross-origin' } };
+    const vars = {
+        knownMediaElements: new Set([fallback]), isBlocked: true,
+        muted: true, mono: true, dB: -12, normalizerEnabled: false
+    };
+    const calls = [];
+    const funcs = runInNewContext('(function () {\n' +
+        source.slice(stateStart, stateEnd) +
+        '\nreturn { applyState };\n})()', {
+        tc: { vars, settings: { debugMode: false } },
+        enforceBoostLimit: () => {},
+        syncPageAudioHook: () => {},
+        guardConcurrentIsolatedNormalizer: () => {},
+        needsAudioRoute: () => false,
+        getGainValue: db => 10 ** (db / 20),
+        isMediaPlaying: element => !element.paused && !element.ended,
+        isPageAudioManaged: () => false,
+        applyFallbackVolume: () => calls.push('attenuate'),
+        clearFallbackVolume: element => {
+            calls.push('restore');
+            delete element.dataset.vcFallback;
+        },
+        connectOutput: () => {},
+        suspendAudioContextIfIdle: () => {},
+        setTimeout: () => 1
+    });
+    funcs.applyState();
+    assert.deepEqual(calls, ['restore'],
+        'blocked sites must restore native fallback volume even when muted/mono');
+    assert.equal(fallback.dataset.vcFallback, undefined);
 });
 
 test('content-script initialization failure releases preflight to native audio', () => {
@@ -1797,7 +1945,9 @@ test('AudioContext suspend and resume operations are serialized', () => {
 test('page wrapper ownership survives exclusion and re-enable', () => {
     const source = readFileSync(join(root, 'page-audio-hook.js'), 'utf8');
     assert.match(source, /if \(ownsConnect && ownsDisconnect\) deletePatchMarker/);
-    assert.match(source, /if \(ownsPushState && nativeHistoryPushState\) window\.history\.pushState = nativeHistoryPushState/);
+    assert.match(source, /if \(ownsPushState && previousHistoryPushState\) window\.history\.pushState = previousHistoryPushState/);
+    assert.match(source, /if \(ownsReplaceState && previousHistoryReplaceState\) window\.history\.replaceState = previousHistoryReplaceState/);
+    assert.match(source, /if \(original\.name === "patchedHistoryMethod"\) continue/);
     assert.doesNotMatch(source, /volumeControlNavigationPatched/);
     assert.match(source, /window\.Audio !== nativeAudioConstructor/);
 });
@@ -1819,6 +1969,59 @@ test('startup preflight bounds native-media burst before authorization resolves'
     assert.match(source, /restorePreflightMutedPatch\(\)/);
     assert.match(source, /setTimeout\(releasePreflightMediaMute, PREFLIGHT_FAILSAFE_MS\)/);
     assert.doesNotMatch(source, /setTimeout\(releasePreflightMediaMute, 250\)/);
+
+    const start = source.indexOf('    function releasePreflightMediaMute() {');
+    const end = source.indexOf('    patchPreflightMuted();', start);
+    assert.ok(start >= 0 && end > start, 'preflight release block must exist');
+    const removed = [];
+    const writes = [];
+    let clearedTimer = null;
+    let restoreCalls = 0;
+    const fns = runInNewContext('(() => {\n' +
+        'let authorizationResolved = false;\n' +
+        'let preflightReleaseTimer = 77;\n' +
+        'const preflightMutedElements = new Set();\n' +
+        'const preflightOriginalMuted = new Map();\n' +
+        'const preflightDesiredMuted = new Map();\n' +
+        'const element = {};\n' +
+        'preflightMutedElements.add(element);\n' +
+        'preflightOriginalMuted.set(element, false);\n' +
+        'preflightDesiredMuted.set(element, true);\n' +
+        source.slice(start, end) +
+        '\nreturn {\n' +
+        '  release: releasePreflightMediaMute,\n' +
+        '  handler: preflightPlaybackCapture,\n' +
+        '  resolved: () => authorizationResolved,\n' +
+        '  timer: () => preflightReleaseTimer,\n' +
+        '  mutedSize: () => preflightMutedElements.size,\n' +
+        '  originalSize: () => preflightOriginalMuted.size,\n' +
+        '  desiredSize: () => preflightDesiredMuted.size\n' +
+        '};\n})()', {
+            document: {
+                removeEventListener(type, fn, capture) {
+                    removed.push({ type, fn, capture });
+                }
+            },
+            writeNativeMuted: (element, muted) => writes.push({ element, muted }),
+            restorePreflightMutedPatch: () => { restoreCalls++; },
+            clearTimeout: id => { clearedTimer = id; }
+        });
+
+    fns.release();
+    assert.equal(fns.resolved(), true);
+    assert.equal(clearedTimer, 77, 'failsafe timer is cancelled');
+    assert.equal(fns.timer(), null);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].muted, true, 'site desired unmuted state is restored');
+    assert.equal(fns.mutedSize(), 0, 'muted element tracking is cleared');
+    assert.equal(fns.originalSize(), 0, 'original-muted records are released');
+    assert.equal(fns.desiredSize(), 0, 'desired-muted records are released');
+    assert.equal(restoreCalls, 1);
+    assert.equal(removed.length, 2, 'both capture listeners are removed');
+    assert.deepEqual(removed.map(r => [r.type, r.capture]), [['play', true], ['playing', true]]);
+    assert.ok(removed.every(r => r.fn === fns.handler), 'exact capture listener is removed');
+    fns.release();
+    assert.equal(writes.length, 1, 'repeat release is idempotent');
 });
 
 
@@ -2797,7 +3000,7 @@ test('normalizer source peak detector windows overlap 100ms updates in both worl
 test('reused media source resets stale automatic gain before next track and fails closed', () => {
     const page = readFileSync(join(root, 'page-audio-hook.js'), 'utf8');
     const start = page.indexOf('    function resetMediaBoundaryGain(route) {');
-    const end = page.indexOf('    function wireMediaRoute(route) {', start);
+    const end = page.indexOf('\n    function ', start + 1);
     assert.ok(start >= 0 && end > start);
     let manual = 1;
     let disconnected = false;
@@ -2898,6 +3101,44 @@ test('normalizer sampling returns early when switched off', () => {
     assert.match(content, /function sampleIsolatedNormalizer\(\) \{\s*if \(!tc\.vars\.normalizerEnabled\) return;/);
 });
 
+test('multi-route normalizer meter averages linear gain instead of dB values', () => {
+    const hook = readFileSync(join(root, 'page-audio-hook.js'), 'utf8');
+    const start = hook.indexOf('    function updateNormalizerAndMeter() {');
+    const end = hook.indexOf('    function hasAnalyzableAudioRoute() {', start);
+    assert.ok(start >= 0 && end > start, 'meter update function must exist');
+    const graph = { id: 'graph' };
+    const route = { id: 'route', outputConnected: true };
+    const posted = [];
+    const samples = new Map([
+        [graph, { peakDb: -10, gainDb: -12 }],
+        [route, { peakDb: -4, gainDb: 6 }]
+    ]);
+    const media = {};
+    const update = runInNewContext('(() => {\n' + hook.slice(start, end) +
+        '\nreturn updateNormalizerAndMeter;\n})()', {
+        state: { normalizerEnabled: true },
+        syncNormalizerMeterTimer: () => {},
+        hasAnalyzableAudioRoute: () => true,
+        eachTrackedContext: fn => fn('graph-context'),
+        graphs: new Map([['graph-context', graph]]),
+        sampleProcessor: processor => samples.get(processor),
+        mediaElements: new Set([media]),
+        mediaRoutes: new Map([[media, route]]),
+        postToContentScript: (command, data) => posted.push({ command, data }),
+        dbToGain: dB => 10 ** (dB / 20)
+    });
+
+    update();
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].command, 'meterUpdate');
+    assert.equal(posted[0].data.peakDb, -4, 'peak remains the maximum across routes');
+    const expectedGain = 20 * Math.log10(((10 ** (-12 / 20)) + (10 ** (6 / 20))) / 2);
+    assert.ok(Math.abs(posted[0].data.normalizerGainDb - expectedGain) < 1e-9,
+        'displayed gain must be mean of linear gains, not mean of dB');
+    assert.ok(posted[0].data.normalizerGainDb > 0,
+        'mixed -12 dB and +6 dB routes average to positive linear boost, not -3 dB');
+});
+
 test('Firefox installed-extension smoke uses Firefox headless environment, not unsupported web-ext flag', () => {
     const source = readFileSync(join(root, 'scripts/firefox-extension-smoke.mjs'), 'utf8');
     assert.doesNotMatch(source, /^\s*'--headless',/m);
@@ -2969,6 +3210,137 @@ test('remembered profile rename preserves exact URL query and closed hotkeys nev
     const fn = background.slice(start, end);
     assert.match(fn, /return null;/);
     assert.doesNotMatch(fn, /return commandTab/);
+});
+
+test('options rename failures restore the domain input and missing entries refresh the list', async () => {
+    const options = readFileSync(join(root, 'options.js'), 'utf8');
+    const makeNode = (tagName) => {
+        const listeners = Object.create(null);
+        return {
+            tagName: String(tagName).toUpperCase(),
+            className: '', textContent: '', title: '', type: '', value: '',
+            checked: false, dataset: {}, children: [],
+            setAttribute(name, value) { this[name] = value; },
+            addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+            appendChild(child) { this.children.push(child); return child; },
+            focus() {}, select() {},
+            async dispatch(type, event = {}) {
+                for (const fn of listeners[type] || []) await fn(event);
+            }
+        };
+    };
+    const normalizeEntry = (value) => String(value == null ? '' : value).trim();
+    const normalizeDebug = (value = {}) => ({
+        debugMode: !!value.debugMode,
+        forceDrmCapture: !!value.forceDrmCapture,
+        forceCorsCapture: !!value.forceCorsCapture,
+        debugRouteMode: value.debugRouteMode === 'webaudio' || value.debugRouteMode === 'native'
+            ? value.debugRouteMode : 'auto'
+    });
+
+    const factoryStart = options.indexOf('function createMemoryEntry(');
+    const factoryEnd = options.indexOf('let memoryListRendering = false;', factoryStart);
+    assert.ok(factoryStart >= 0 && factoryEnd > factoryStart);
+    const factoryContext = {
+        document: { createElement: makeNode },
+        normalizeSiteSettingsEntryInput: normalizeEntry,
+        normalizeDb: value => Number(value) || 0,
+        formatDb: value => `${value} dB`,
+        normalizeSiteDebugOverrides: normalizeDebug,
+        alert: () => {}
+    };
+    runInNewContext(options.slice(factoryStart, factoryEnd) +
+        '\nthis.createMemoryEntry = createMemoryEntry; this.createDebugEntry = createDebugEntry;', factoryContext);
+
+    for (const factoryName of ['createMemoryEntry', 'createDebugEntry']) {
+        const calls = [];
+        const entry = factoryContext[factoryName]('example.com', {}, () => {}, () => {}, async (from, to) => {
+            calls.push([from, to]);
+            return { ok: false, reason: 'exists' };
+        });
+        const info = entry.children[0];
+        assert.equal(info.value, 'example.com');
+        info.value = 'other.com';
+        await info.dispatch('blur');
+        assert.deepEqual(calls, [['example.com', 'other.com']]);
+        assert.equal(info.value, 'example.com', `${factoryName} must restore the rejected rename input`);
+
+        const accepted = factoryContext[factoryName]('example.com', {}, () => {}, () => {}, async () => ({ ok: true }));
+        accepted.children[0].value = 'other.com';
+        await accepted.children[0].dispatch('blur');
+        assert.equal(accepted.children[0].value, 'other.com', `${factoryName} keeps an accepted rename input`);
+    }
+
+    const listStart = options.indexOf('let memoryListRendering = false;');
+    const listEnd = options.indexOf('async function renderFqdnList()', listStart);
+    assert.ok(listStart >= 0 && listEnd > listStart);
+    const alerts = [];
+    const containers = { memoryList: makeNode('div'), debugList: makeNode('div') };
+    const captured = {};
+    let storageReads = { memory: 0, debug: 0 };
+    let renameResult = { memory: { ok: false, reason: 'exists' }, debug: { ok: false, reason: 'exists' } };
+    const listContext = {
+        document: {
+            createElement: makeNode,
+            getElementById: id => containers[id] || null
+        },
+        storageGet: async (defaults) => {
+            if ('siteSettings' in defaults && Object.keys(defaults).length === 1) {
+                storageReads.memory++;
+                return { siteSettings: { 'example.com': { volume: 0 } } };
+            }
+            storageReads.debug++;
+            return {
+                siteDebugSettings: { 'debug.example': { debugMode: true } },
+                siteDebugSettingsSeparatedV1: true,
+                siteSettings: {}
+            };
+        },
+        mutateSiteSettings: async () => renameResult.memory,
+        mutateSiteDebugSettings: async () => renameResult.debug,
+        createMemoryEntry: (_domain, _settings, _onRemove, _onUpdate, onRename) => {
+            captured.memory = onRename;
+            return makeNode('div');
+        },
+        createDebugEntry: (_domain, _settings, _onRemove, _onUpdate, onRename) => {
+            captured.debug = onRename;
+            return makeNode('div');
+        },
+        normalizeSiteSettingsEntryInput: normalizeEntry,
+        normalizeSiteDebugOverrides: normalizeDebug,
+        normalizeDb: value => Number(value) || 0,
+        alert: message => alerts.push(message),
+        queueMicrotask: fn => Promise.resolve().then(fn)
+    };
+    runInNewContext(options.slice(listStart, listEnd) +
+        '\nthis.renderMemoryList = renderMemoryList; this.renderDebugList = renderDebugList;', listContext);
+
+    await listContext.renderMemoryList();
+    await listContext.renderDebugList();
+    assert.equal(storageReads.memory, 1);
+    assert.equal(storageReads.debug, 1);
+
+    const memoryResult = await captured.memory('example.com', 'other.com');
+    assert.deepEqual(memoryResult, { ok: false, reason: 'exists' });
+    assert.match(alerts.at(-1), /remembered entry .* already exists/);
+
+    renameResult.memory = { ok: false, reason: 'missing' };
+    const memoryMissing = await captured.memory('example.com', 'other.com');
+    assert.deepEqual(memoryMissing, { ok: false, reason: 'missing' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(alerts.at(-1), /changed elsewhere; refreshing list/);
+    assert.equal(storageReads.memory, 2, 'missing memory entry must re-render from storage');
+
+    const debugResult = await captured.debug('debug.example', 'other.example');
+    assert.deepEqual(debugResult, { ok: false, reason: 'exists' });
+    assert.match(alerts.at(-1), /debug override .* already exists/);
+
+    renameResult.debug = { ok: false, reason: 'missing' };
+    const debugMissing = await captured.debug('debug.example', 'other.example');
+    assert.deepEqual(debugMissing, { ok: false, reason: 'missing' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(alerts.at(-1), /changed elsewhere; refreshing list/);
+    assert.equal(storageReads.debug, 2, 'missing debug entry must re-render from storage');
 });
 
 test('real-site probes trigger on engine changes and pull requests', () => {
@@ -3840,7 +4212,7 @@ test('high resolution trackpad wheel deltas accumulate without multiplying norma
     assert.ok(begin > 0 && end > begin);
     const calls = [];
     const eventHandlers = {};
-    const cached = { activeTab: { id: 1 }, slider: { value: '0' } };
+    const cached = { activeTab: { id: 1 }, slider: { value: '0' }, maxDb: 2 };
     const document = {
         activeElement: { id: '' },
         addEventListener: (name, fn) => { eventHandlers[name] = fn; }
@@ -3848,7 +4220,7 @@ test('high resolution trackpad wheel deltas accumulate without multiplying norma
     runInNewContext(popup.slice(begin, end), {
         document, cached,
         WHEEL_STEP_DB: 1,
-        normalizeDb: value => Math.max(-32, Math.min(32, value)),
+        normalizeControlDb: value => Math.max(-32, Math.min(cached.maxDb, value)),
         setVolume: (value, tab) => {
             calls.push({ value, id: tab.id });
             cached.slider.value = String(value);
@@ -3874,6 +4246,10 @@ test('high resolution trackpad wheel deltas accumulate without multiplying norma
     assert.equal(calls[2].value, -3);
     document.activeElement.id = 'volume-text';
     assert.equal(wheel(-120), false);
+    assert.equal(calls.length, 3);
+    document.activeElement.id = '';
+    cached.slider.value = '2';
+    assert.equal(wheel(-120), false, 'wheel up at the site boost cap must not issue a no-op setVolume');
     assert.equal(calls.length, 3);
 });
 
@@ -4513,18 +4889,18 @@ test('isolated audio statechange stops sampling on external suspension and ignor
 
 test('failed captured MediaElementSource does not advertise unrestricted boost', () => {
     const source = readFileSync(join(root, 'cs.js'), 'utf8');
-    const start = source.indexOf('function getBoostLimitReason(element) {');
+    const start = source.indexOf('function isBoostLimitReasonBypassed(reason) {');
     const end = source.indexOf('// Boost limit cache:', start);
     assert.ok(start >= 0 && end > start);
+    let crossOrigin = false;
     const tc = { vars: { audioCtx: { state: 'running' } }, settings: {} };
     const reason = runInNewContext(
         source.slice(start, end) + '\ngetBoostLimitReason',
         {
             tc,
             isProbablyProtectedMedia: () => false,
-            isLikelyCrossOriginMedia: () => false,
-            isPageAudioManaged: () => false,
-            isBoostLimitReasonBypassed: () => false
+            isLikelyCrossOriginMedia: () => crossOrigin,
+            isPageAudioManaged: () => false
         }
     );
     const element = { dataset: { vcHooked: 'true', vcFallbackReason: 'route-failed' } };
@@ -4537,6 +4913,25 @@ test('failed captured MediaElementSource does not advertise unrestricted boost',
     assert.equal(reason(element), 'route-failed',
         'a closed context must be reported even if the failure flag has not arrived');
     tc.vars.audioCtx = { state: 'running' };
+
+    // A reused captured element can switch to cross-origin/restricted media
+    // after hooking; it must not advertise boost when its route is silent.
+    crossOrigin = true;
+    assert.equal(reason(element), 'cross-origin',
+        'hooked cross-origin media must report a restriction');
+    tc.settings.forceCorsCapture = true;
+    assert.equal(reason(element), '',
+        'forceCorsCapture debug override must bypass the cross-origin verdict');
+    tc.settings.forceCorsCapture = false;
+    crossOrigin = false;
+    element.dataset.vcFallbackReason = 'cross-origin';
+    assert.equal(reason(element), 'cross-origin',
+        'hooked elements must still honor a non-route-failed fallback reason');
+    tc.settings.forceCorsCapture = true;
+    assert.equal(reason(element), '');
+    tc.settings.forceCorsCapture = false;
+    delete element.dataset.vcFallbackReason;
+
     element.dataset.vcHooked = 'false';
     element.dataset.vcFallbackReason = 'route-failed';
     assert.equal(reason(element), 'route-failed',
@@ -4852,4 +5247,272 @@ test('Tampermonkey drag implementation, published copies, and update revision st
     // Compare source content with checkout-only newline conversion removed.
     assert.equal(embeddedEngine.replace(/\r\n/g, "\n"), engine.replace(/\r\n/g, "\n"),
         'userscript must embed the exact current page-audio-hook engine');
+});
+
+test('invalid dB text is rejected and reformatted from the displayed volume on change', () => {
+    const popup = readFileSync(join(root, 'popup.js'), 'utf8');
+    const start = popup.indexOf('volumeText.addEventListener("change", () => {');
+    const end = popup.indexOf('// Suppress the global keydown-to-slider-focus', start);
+    assert.ok(start >= 0 && end > start);
+    const handlerSource = popup.slice(start, end);
+    assert.match(handlerSource, /setDisplayedVolume\(fallbackDb\)/);
+    const handlers = {};
+    const volumeText = {
+        value: '3.5',
+        addEventListener(type, fn) { handlers[type] = fn; }
+    };
+    const volumeSlider = { value: '-7' };
+    const context = {
+        tab: { id: 1 },
+        volumeText,
+        volumeSlider,
+        cached: { requestedDb: null },
+        parseDbText: value => /^[+-]?\d+$/.test(String(value).trim()) ? Number(value) : null,
+        volumeEditGeneration: 0,
+        cancelPendingVolumeCommit: () => {},
+        textCommitTimer: null,
+        clearTimeout: () => {},
+        setVolume: value => {
+            context.committed = value;
+            context.setDisplayedVolume(value);
+        },
+        setDisplayedVolume: value => {
+            context.displayed = value;
+            volumeText.value = (value >= 0 ? '+' : '') + value;
+        }
+    };
+    runInNewContext(handlerSource, context);
+    handlers.change();
+    assert.equal(context.committed, undefined, 'invalid text must not be committed');
+    assert.equal(context.displayed, -7);
+    assert.equal(volumeText.value, '-7');
+
+    volumeText.value = '12';
+    context.displayed = null;
+    handlers.change();
+    assert.equal(context.committed, 12);
+    assert.equal(context.displayed, 12);
+
+    volumeSlider.value = 'not-a-number';
+    volumeText.value = 'garbage';
+    context.cached.requestedDb = -4;
+    context.committed = undefined;
+    context.displayed = null;
+    handlers.change();
+    assert.equal(context.committed, undefined);
+    assert.equal(context.displayed, -4, 'missing slider value falls back to cached requested dB');
+});
+
+test('popup checkExclusion falls back to storage unless the content script reports active', async () => {
+    const popup = readFileSync(join(root, 'popup.js'), 'utf8');
+    const helperStart = popup.indexOf('async function checkExclusionFromStorage(tab) {');
+    const handleStart = popup.indexOf('function handleTabs(tabs) {', helperStart);
+    const end = popup.indexOf('async function updateEnableSwitch(tab) {', handleStart);
+    assert.ok(helperStart >= 0 && handleStart > helperStart && end > handleStart);
+
+    const errors = [];
+    let liveUrl = null;
+    let storageData = { whitelistMode: false, fqdns: ['example.com'] };
+    const helperContext = {
+        extractRootDomain: url => { try { return new URL(url).hostname; } catch (e) { return null; } },
+        showError: error => { errors.push(error); },
+        storageGet: async () => storageData,
+        currentTabUrl: async () => liveUrl,
+        isUrlRememberedByEntry: (url, entry) => url.includes(entry),
+        getSiteSettingsKey: () => null,
+        exclusionOverlayDetail: (data, url) => (data.fqdns || []).some(entry => url.includes(entry))
+            ? 'This page is blocked by example.com'
+            : null
+    };
+    runInNewContext(popup.slice(helperStart, handleStart) + '\nthis.checkExclusion = checkExclusionFromStorage;', helperContext);
+    await helperContext.checkExclusion({ url: 'https://example.com/page' });
+    assert.equal(errors.length, 1);
+    assert.deepEqual({ ...errors[0] }, { type: 'exclusion', detail: 'This page is blocked by example.com' });
+    storageData = { whitelistMode: false, fqdns: [] };
+    await helperContext.checkExclusion({ url: 'https://example.com/page' });
+    assert.equal(errors.length, 1, 'allowed page must not show an exclusion');
+
+    liveUrl = 'https://example.com/new';
+    storageData = { whitelistMode: false, fqdns: ['example.com/new'] };
+    await helperContext.checkExclusion({ url: 'https://example.com/old' });
+    assert.equal(errors.length, 2, 'fallback verdict must use the live URL after SPA navigation');
+    assert.match(errors.at(-1).detail, /example\.com/);
+    storageData = { whitelistMode: false, fqdns: ['example.com/old'] };
+    await helperContext.checkExclusion({ url: 'https://example.com/old' });
+    assert.equal(errors.length, 2, 'stale tab snapshot must not override an allowed live URL');
+
+    helperContext.storageGet = async () => { throw new Error('storage unavailable'); };
+    await helperContext.checkExclusion({ url: 'https://example.com/page' });
+    assert.equal(errors.length, 3, 'storage failure must fail closed with the exclusion overlay');
+
+    let fallbackCalls = 0;
+    let messageOutcome = { value: { status: 'active' } };
+    const tabContext = {
+        document: { querySelector: () => null },
+        showError: () => {},
+        isRestrictedUrl: () => false,
+        updateEnableSwitch: () => {},
+        initializeControls: () => {},
+        tabsSendMessage: async () => {
+            if (messageOutcome.reject) throw messageOutcome.reject;
+            return messageOutcome.value;
+        },
+        TOP_FRAME_OPTIONS: { frameId: 0 },
+        checkExclusionFromStorage: async () => { fallbackCalls++; }
+    };
+    runInNewContext(popup.slice(handleStart, end) + '\nthis.handleTabs = handleTabs;', tabContext);
+    const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+    for (const outcome of [
+        { value: { status: 'active' } },
+        { value: undefined },
+        { value: { status: 'excluded' } },
+        { reject: new Error('Receiving end does not exist') }
+    ]) {
+        messageOutcome = outcome;
+        fallbackCalls = 0;
+        tabContext.handleTabs([{ id: 7, url: 'https://example.com/' }]);
+        await flush();
+        await flush();
+        const expected = outcome.value && outcome.value.status === 'active' ? 0 : 1;
+        assert.equal(fallbackCalls, expected, `unexpected fallback count for ${JSON.stringify(outcome)}`);
+    }
+});
+
+test('Active switch verdict uses the live URL and resolves URL/domain again at click time', async () => {
+    const popup = readFileSync(join(root, 'popup.js'), 'utf8');
+    const start = popup.indexOf('async function updateEnableSwitch(tab) {');
+    const end = popup.indexOf('function setDisplayedVolume(dB) {', start);
+    assert.ok(start >= 0 && end > start);
+    let liveUrl = 'https://example.com/new';
+    const checkbox = { checked: true, onchange: null };
+    const label = { style: { display: '' }, title: '' };
+    const errors = [];
+    const mutations = [];
+    const reloads = [];
+    let closed = 0;
+    const context = {
+        document: {
+            getElementById: id => id === 'enable-checkbox' ? checkbox : null,
+            querySelector: selector => selector === 'label[for="enable-checkbox"]' ? label : null
+        },
+        currentTabUrl: async () => liveUrl,
+        extractRootDomain: url => { try { return new URL(url).hostname; } catch (e) { return null; } },
+        storageGet: async () => ({ whitelistMode: false, fqdns: ['example.com/new'], whitelist: [], siteSettings: {} }),
+        isUrlRememberedByEntry: (url, entry) => url.includes(entry),
+        getSiteSettingsKey: () => null,
+        isUrlBlockedByEntries: (url, entries) => entries.some(entry => url.includes(entry)),
+        exclusionOverlayDetail: (data, url) => (data.fqdns || []).some(entry => url.includes(entry))
+            ? 'blocked by ' + data.fqdns[0]
+            : null,
+        showError: error => { errors.push(error); },
+        handleError: error => { errors.push({ handled: error }); },
+        mutateAccessLists: async mutation => { mutations.push(mutation); return { ok: true }; },
+        tabsReload: async id => { reloads.push(id); },
+        window: { close: () => { closed++; } }
+    };
+    runInNewContext(popup.slice(start, end) + '\nthis.updateEnableSwitch = updateEnableSwitch;', context);
+    await context.updateEnableSwitch({ id: 9, url: 'https://example.com/old' });
+    assert.equal(checkbox.checked, false, 'blocked verdict must follow the live URL, not the popup snapshot');
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].detail, 'blocked by example.com/new');
+    assert.match(label.title, /blocklist/);
+
+    liveUrl = 'https://other.test/route';
+    checkbox.checked = true;
+    checkbox.onchange({ target: { checked: true } });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(mutations.length, 1);
+    assert.deepEqual({ ...mutations[0] }, {
+        type: 'setSiteActive',
+        url: 'https://other.test/route',
+        entry: 'other.test',
+        active: true
+    });
+    assert.deepEqual(Array.from(reloads), [9]);
+    assert.equal(closed, 1);
+});
+
+test('Remember click applies to the live URL after SPA navigation and updates the save guard', async () => {
+    const popup = readFileSync(join(root, 'popup.js'), 'utf8');
+    const start = popup.indexOf('async function toggleRemember(tab) {');
+    const end = popup.indexOf('function showError(error) {', start);
+    assert.ok(start >= 0 && end > start);
+    const oldUrl = 'https://example.com/watch?track=old';
+    const newUrl = 'https://example.com/watch?track=new';
+    const checkbox = { checked: true };
+    const saved = [];
+    const removed = [];
+    let liveUrl = newUrl;
+    const context = {
+        rememberRequestGeneration: 0,
+        rememberDeliveryChain: Promise.resolve(),
+        siteSettingsSaveChain: Promise.resolve(),
+        cached: { rememberUrl: oldUrl },
+        document: { getElementById: () => checkbox },
+        currentTabUrl: async () => liveUrl,
+        normalizeSiteSettingsEntryInput: url => new URL(url).hostname + new URL(url).pathname,
+        saveSiteSettings: async () => { saved.push(context.cached.rememberUrl); },
+        mutateSiteSettings: async mutation => { removed.push(mutation); },
+        handleError: error => { throw error; }
+    };
+    const toggle = runInNewContext('(' + popup.slice(start, end).trim() + ')', context);
+    await toggle({ id: 4 });
+    assert.deepEqual(saved, [newUrl], 'Remember-on must save the live URL and update cached.rememberUrl first');
+    assert.equal(context.cached.rememberUrl, newUrl);
+
+    checkbox.checked = false;
+    const laterUrl = 'https://example.com/watch?track=later';
+    liveUrl = laterUrl;
+    await toggle({ id: 4 });
+    assert.deepEqual(removed.map(item => ({ ...item })), [{ type: 'removeForUrl', url: laterUrl }]);
+    assert.equal(context.cached.rememberUrl, laterUrl);
+});
+
+test('options shortcut keys handle a literal plus and reset requires confirmation', async () => {
+    const source = readFileSync(join(root, 'options.js'), 'utf8');
+    assert.match(source, /function splitShortcutKeys\(shortcut\)/);
+    assert.match(source, /splitShortcutKeys\(cmd\.shortcut\)/);
+    const splitStart = source.indexOf('function splitShortcutKeys(shortcut) {');
+    const splitEnd = source.indexOf('// Render the list of keyboard shortcuts', splitStart);
+    assert.ok(splitStart >= 0 && splitEnd > splitStart);
+    const split = runInNewContext('(' + source.slice(splitStart, splitEnd).trim() + ')', {});
+    assert.deepEqual(Array.from(split('Alt+Shift+Up')), ['Alt', 'Shift', 'Up']);
+    assert.deepEqual(Array.from(split('Ctrl++')), ['Ctrl', '+']);
+    assert.deepEqual(Array.from(split('Ctrl+Shift++')), ['Ctrl', 'Shift', '+']);
+    assert.deepEqual(Array.from(split('+')), ['+']);
+    assert.deepEqual(Array.from(split('')), []);
+
+    const resetStart = source.indexOf('async function restoreShortcutDefaults() {');
+    const resetEnd = source.indexOf('async function initOptions() {', resetStart);
+    assert.ok(resetStart >= 0 && resetEnd > resetStart);
+    const resetCalls = [];
+    let renderCalls = 0;
+    let confirmResult = false;
+    const button = { disabled: false, textContent: '' };
+    const context = {
+        isFirefoxBrowser: () => true,
+        browserApi: {
+            commands: {
+                getAll: () => [{ name: 'volume-up' }, { name: 'toggle-mute' }],
+                reset: name => { resetCalls.push(name); }
+            }
+        },
+        callApi: (method, args) => Promise.resolve(method(...args)),
+        window: { confirm: () => confirmResult },
+        document: { getElementById: id => id === 'restoreShortcutDefaults' ? button : null },
+        renderShortcuts: async () => { renderCalls++; },
+        alert: message => { context.alerted = message; }
+    };
+    const restore = runInNewContext('(' + source.slice(resetStart, resetEnd).trim() + ')', context);
+    await restore();
+    assert.deepEqual(resetCalls, [], 'cancelled confirmation must not reset shortcuts');
+    assert.equal(renderCalls, 0);
+    assert.equal(button.disabled, false);
+
+    confirmResult = true;
+    await restore();
+    assert.deepEqual(resetCalls, ['volume-up', 'toggle-mute']);
+    assert.equal(renderCalls, 1);
+    assert.equal(button.disabled, false);
+    assert.equal(button.textContent, 'Restore Default Shortcuts');
 });
