@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-26T14:59:43.552Z",
+  "generatedAt": "2026-12-27T15:28:22.101Z",
   "repository": "Chaython/volumecontrol",
   "firefox": {
     "status": "available",
     "addonName": {
       "en-CA": "Volume Control [Boost volume]"
     },
-    "averageDailyUsers": 81450,
-    "weeklyDownloads": 3777,
+    "averageDailyUsers": 80798,
+    "weeklyDownloads": 3944,
     "rating": 3.8433,
     "url": "https://addons.mozilla.org/en-US/firefox/addon/volume-control-boost-volume/"
   },
@@ -32,11 +32,6 @@
     "traffic": {
       "status": "available",
       "views": [
-        {
-          "timestamp": "2026-12-12T00:00:00Z",
-          "count": 7,
-          "uniques": 5
-        },
         {
           "timestamp": "2026-12-13T00:00:00Z",
           "count": 11,
@@ -101,16 +96,16 @@
           "timestamp": "2026-12-25T00:00:00Z",
           "count": 21,
           "uniques": 13
+        },
+        {
+          "timestamp": "2026-12-26T00:00:00Z",
+          "count": 6,
+          "uniques": 6
         }
       ],
-      "totalViews": 148,
-      "uniqueVisitors": 92,
+      "totalViews": 147,
+      "uniqueVisitors": 93,
       "clones": [
-        {
-          "timestamp": "2026-12-12T00:00:00Z",
-          "count": 9,
-          "uniques": 7
-        },
         {
           "timestamp": "2026-12-13T00:00:00Z",
           "count": 12,
@@ -175,10 +170,15 @@
           "timestamp": "2026-12-25T00:00:00Z",
           "count": 12,
           "uniques": 8
+        },
+        {
+          "timestamp": "2026-12-26T00:00:00Z",
+          "count": 29,
+          "uniques": 16
         }
       ],
-      "totalClones": 362,
-      "uniqueCloners": 165,
+      "totalClones": 382,
+      "uniqueCloners": 172,
       "referrers": [
         {
           "referrer": "Google",
