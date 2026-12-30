@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-29T16:38:33.138Z",
+  "generatedAt": "2026-12-30T16:18:38.439Z",
   "repository": "Chaython/volumecontrol",
   "firefox": {
     "status": "available",
     "addonName": {
       "en-CA": "Volume Control [Boost volume]"
     },
-    "averageDailyUsers": 80099,
-    "weeklyDownloads": 4172,
+    "averageDailyUsers": 79960,
+    "weeklyDownloads": 4261,
     "rating": 3.8433,
     "url": "https://addons.mozilla.org/en-US/firefox/addon/volume-control-boost-volume/"
   },
@@ -16,7 +16,7 @@
     "status": "available",
     "extensionId": "ipbghdjdmefdioebhaneohmkidjakfbc",
     "url": "https://microsoftedge.microsoft.com/addons/detail/ipbghdjdmefdioebhaneohmkidjakfbc",
-    "activeInstallCount": 734,
+    "activeInstallCount": 718,
     "rating": 4,
     "ratingCount": 4,
     "version": "7.1",
@@ -32,11 +32,6 @@
     "traffic": {
       "status": "available",
       "views": [
-        {
-          "timestamp": "2026-12-15T00:00:00Z",
-          "count": 7,
-          "uniques": 4
-        },
         {
           "timestamp": "2026-12-16T00:00:00Z",
           "count": 20,
@@ -101,16 +96,16 @@
           "timestamp": "2026-12-28T00:00:00Z",
           "count": 9,
           "uniques": 6
+        },
+        {
+          "timestamp": "2026-12-29T00:00:00Z",
+          "count": 11,
+          "uniques": 7
         }
       ],
-      "totalViews": 157,
-      "uniqueVisitors": 92,
+      "totalViews": 161,
+      "uniqueVisitors": 96,
       "clones": [
-        {
-          "timestamp": "2026-12-15T00:00:00Z",
-          "count": 27,
-          "uniques": 17
-        },
         {
           "timestamp": "2026-12-16T00:00:00Z",
           "count": 22,
@@ -175,15 +170,20 @@
           "timestamp": "2026-12-28T00:00:00Z",
           "count": 20,
           "uniques": 11
+        },
+        {
+          "timestamp": "2026-12-29T00:00:00Z",
+          "count": 9,
+          "uniques": 8
         }
       ],
-      "totalClones": 397,
-      "uniqueCloners": 178,
+      "totalClones": 379,
+      "uniqueCloners": 169,
       "referrers": [
         {
           "referrer": "Google",
-          "count": 18,
-          "uniques": 12
+          "count": 14,
+          "uniques": 10
         },
         {
           "referrer": "search.brave.com",
@@ -191,13 +191,13 @@
           "uniques": 3
         },
         {
-          "referrer": "prod.outgoing.prod.webservices.mozgcp.net",
+          "referrer": "github.com",
           "count": 4,
-          "uniques": 3
+          "uniques": 4
         },
         {
-          "referrer": "github.com",
-          "count": 3,
+          "referrer": "prod.outgoing.prod.webservices.mozgcp.net",
+          "count": 4,
           "uniques": 3
         },
         {
@@ -212,6 +212,16 @@
         },
         {
           "referrer": "addons.mozilla.org",
+          "count": 1,
+          "uniques": 1
+        },
+        {
+          "referrer": "l.meta.ai",
+          "count": 1,
+          "uniques": 1
+        },
+        {
+          "referrer": "volume-control-boost-volume.softonic.jp",
           "count": 1,
           "uniques": 1
         }
