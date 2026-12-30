@@ -5,6 +5,7 @@
 > 🎄 **Merry Christmas!** Thank you to everyone who used, reported bugs in, starred, or contributed to Volume Control this year — every report, test, and pull request made this release possible. Wishing you a happy holiday and a louder, cleaner-sounding new year. — Chaython
 
 - Made path wildcards recursive in both the extension and userscript; a trailing `/*` also matches its base path.
+- Skip both content scripts in Cloudflare Turnstile's `challenges.cloudflare.com` frame so the page-world audio hooks cannot interfere with the challenge widget.
 - Reject common public suffix roots in access lists and avoid treating prototype-named hosts as inherited object properties.
 - Removed the persistent page-world hook marker, dropped periodic page-state resyncs, and start heavy maintenance timers (meter, sweeps, restriction audit, Howler poll) only after audio or WebAudio activity.
 - Restrict host permissions to HTTP(S) and local files, validate top-frame SPA URL updates, and choose Promise- versus callback-style browser APIs by browser namespace.

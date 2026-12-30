@@ -35,6 +35,9 @@
         "https://*/*",
         "file:///*"
       ],
+      "exclude_matches": [
+        "https://challenges.cloudflare.com/*"
+      ],
       "js": [
         "page-audio-hook.js"
       ],
@@ -49,6 +52,9 @@
         "http://*/*",
         "https://*/*",
         "file:///*"
+      ],
+      "exclude_matches": [
+        "https://challenges.cloudflare.com/*"
       ],
       "js": [
         "shared.js",

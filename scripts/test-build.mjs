@@ -104,6 +104,12 @@ for (const browser of ['chrome', 'firefox']) {
         }
     });
 
+    test(`${browser}: content scripts exclude Cloudflare Turnstile challenge frames`, () => {
+        for (const script of packageManifest.content_scripts) {
+            assert.deepEqual(script.exclude_matches, ['https://challenges.cloudflare.com/*']);
+        }
+    });
+
     test(`${browser}: ZIP contains exactly the packaged extension files`, () => {
         const icon = browser === 'chrome' ? 'chrome.png' : 'ico.svg';
         const zipPath = join(
@@ -1886,6 +1892,14 @@ test('all-frame manifest keeps the earliest supported fallback injection flags',
         assert.equal(script.match_origin_as_fallback, true);
     }
     assert.equal(manifest.content_scripts[0].world, 'MAIN');
+});
+
+
+test('all-frame content scripts leave Cloudflare Turnstile challenge frames untouched', () => {
+    const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
+    for (const script of manifest.content_scripts) {
+        assert.deepEqual(script.exclude_matches, ['https://challenges.cloudflare.com/*']);
+    }
 });
 
 
