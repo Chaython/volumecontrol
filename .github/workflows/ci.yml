@@ -165,7 +165,7 @@ jobs:
           VC_EXTENSION_DIR: dist/smoke/chrome
         run: node scripts/chromium-functional-smoke.mjs
 
-      - name: Temporarily install extracted Firefox extension
+      - name: E2E-check History receivers in the installed Firefox extension
         env:
           VC_EXTENSION_DIR: dist/smoke/firefox
         run: node scripts/firefox-extension-smoke.mjs

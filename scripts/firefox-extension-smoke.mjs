@@ -59,17 +59,87 @@ try {
     const deadline = Date.now() + 15000;
     let isolated = false;
     let main = false;
+    let historyHook = false;
     while (Date.now() < deadline) {
         isolated = document.body.classList.contains("vc-init");
         main = Boolean(AudioNode.prototype.__volumeControlPatched) ||
             AudioNode.prototype.connect.name === "patchedConnect";
-        if (isolated && main) break;
+        historyHook = history.pushState.name === "patchedHistoryMethod" &&
+            history.replaceState.name === "patchedHistoryMethod";
+        if (isolated && main && historyHook) break;
         await sleep(100);
     }
-    const pass = isolated && main;
-    document.body.textContent = pass ? "VC_FIREFOX_EXTENSION_SMOKE_PASS" : "VC_FIREFOX_EXTENSION_SMOKE_FAIL";
+    const historyChecks = {
+        nativeRejectsWindowReceiver: false,
+        directPushReceiver: false,
+        directReplaceReceiver: false,
+        instrumentedPushReceiver: false,
+        instrumentedReplaceReceiver: false,
+        errors: []
+    };
+    try {
+        History.prototype.pushState.call(window, { vcNativeReceiverProbe: true }, "", location.href);
+    } catch (error) {
+        historyChecks.nativeRejectsWindowReceiver = error instanceof TypeError;
+    }
+
+    if (historyHook) {
+        try {
+            const state = { vcHistoryReceiver: "direct-push" };
+            history.pushState.call(window, state, "", location.pathname + "?vc-history-direct-push=1");
+            historyChecks.directPushReceiver = history.state?.vcHistoryReceiver === state.vcHistoryReceiver &&
+                location.search === "?vc-history-direct-push=1";
+        } catch (error) {
+            historyChecks.errors.push("direct pushState: " + error.name + ": " + error.message);
+        }
+
+        try {
+            const state = { vcHistoryReceiver: "direct-replace" };
+            history.replaceState.call(window, state, "", location.pathname + "?vc-history-direct-replace=1");
+            historyChecks.directReplaceReceiver = history.state?.vcHistoryReceiver === state.vcHistoryReceiver &&
+                location.search === "?vc-history-direct-replace=1";
+        } catch (error) {
+            historyChecks.errors.push("direct replaceState: " + error.name + ": " + error.message);
+        }
+
+        // Model site instrumentation that calls its captured method with the
+        // Window receiver. The extension wrapper must still call the native
+        // History operation with the actual History object.
+        const hookedPushState = history.pushState;
+        history.pushState = function instrumentedPushState() {
+            return Reflect.apply(hookedPushState, window, arguments);
+        };
+        try {
+            const state = { vcHistoryReceiver: "instrumented-push" };
+            history.pushState(state, "", location.pathname + "?vc-history-instrumented-push=1");
+            historyChecks.instrumentedPushReceiver = history.state?.vcHistoryReceiver === state.vcHistoryReceiver &&
+                location.search === "?vc-history-instrumented-push=1";
+        } catch (error) {
+            historyChecks.errors.push("instrumented pushState: " + error.name + ": " + error.message);
+        }
+
+        const hookedReplaceState = history.replaceState;
+        history.replaceState = function instrumentedReplaceState() {
+            return Reflect.apply(hookedReplaceState, window, arguments);
+        };
+        try {
+            const state = { vcHistoryReceiver: "instrumented-replace" };
+            history.replaceState(state, "", location.pathname + "?vc-history-instrumented-replace=1");
+            historyChecks.instrumentedReplaceReceiver = history.state?.vcHistoryReceiver === state.vcHistoryReceiver &&
+                location.search === "?vc-history-instrumented-replace=1";
+        } catch (error) {
+            historyChecks.errors.push("instrumented replaceState: " + error.name + ": " + error.message);
+        }
+    }
+
+    const pass = isolated && main && historyHook &&
+        historyChecks.nativeRejectsWindowReceiver && historyChecks.directPushReceiver &&
+        historyChecks.directReplaceReceiver && historyChecks.instrumentedPushReceiver &&
+        historyChecks.instrumentedReplaceReceiver;
+    const detail = { isolated, main, historyHook, historyChecks };
+    document.body.textContent = pass ? "VC_FIREFOX_EXTENSION_HISTORY_E2E_PASS" : "VC_FIREFOX_EXTENSION_HISTORY_E2E_FAIL";
     fetch("/result?pass=" + (pass ? "1" : "0") +
-        "&detail=" + encodeURIComponent(JSON.stringify({ isolated, main }))).catch(() => {});
+        "&detail=" + encodeURIComponent(JSON.stringify(detail))).catch(() => {});
 })();
 </script>`;
 
@@ -145,8 +215,8 @@ try {
 
     const result = await resultPromise;
     clearTimeout(timeout);
-    if (!result.pass) throw new Error('Firefox temporary-addon smoke failed: ' + result.detail);
-    console.log(`Firefox temporary-addon smoke passed via web-ext ${WEB_EXT_VERSION}: packaged MAIN and isolated content scripts both loaded.`);
+    if (!result.pass) throw new Error('Firefox temporary-addon History E2E failed: ' + result.detail);
+    console.log(`Firefox temporary-addon E2E passed via web-ext ${WEB_EXT_VERSION}: MAIN and isolated scripts loaded; native and instrumented History receiver checks passed.`);
 } finally {
     if (child && child.exitCode === null) {
         killProcessTree();
