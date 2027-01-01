@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-31T16:32:27.502Z",
+  "generatedAt": "2027-01-01T16:49:20.600Z",
   "repository": "Chaython/volumecontrol",
   "firefox": {
     "status": "available",
     "addonName": {
       "en-CA": "Volume Control [Boost volume]"
     },
-    "averageDailyUsers": 79913,
-    "weeklyDownloads": 4204,
+    "averageDailyUsers": 79806,
+    "weeklyDownloads": 4083,
     "rating": 3.8433,
     "url": "https://addons.mozilla.org/en-US/firefox/addon/volume-control-boost-volume/"
   },
@@ -25,18 +25,13 @@
   },
   "github": {
     "status": "available",
-    "stars": 109,
+    "stars": 110,
     "forks": 17,
     "watchers": 3,
     "url": "https://github.com/Chaython/volumecontrol",
     "traffic": {
       "status": "available",
       "views": [
-        {
-          "timestamp": "2026-12-17T00:00:00Z",
-          "count": 5,
-          "uniques": 5
-        },
         {
           "timestamp": "2026-12-18T00:00:00Z",
           "count": 8,
@@ -101,16 +96,16 @@
           "timestamp": "2026-12-30T00:00:00Z",
           "count": 32,
           "uniques": 9
+        },
+        {
+          "timestamp": "2026-12-31T00:00:00Z",
+          "count": 4,
+          "uniques": 4
         }
       ],
-      "totalViews": 173,
-      "uniqueVisitors": 96,
+      "totalViews": 172,
+      "uniqueVisitors": 95,
       "clones": [
-        {
-          "timestamp": "2026-12-17T00:00:00Z",
-          "count": 7,
-          "uniques": 6
-        },
         {
           "timestamp": "2026-12-18T00:00:00Z",
           "count": 11,
@@ -175,15 +170,20 @@
           "timestamp": "2026-12-30T00:00:00Z",
           "count": 33,
           "uniques": 20
+        },
+        {
+          "timestamp": "2026-12-31T00:00:00Z",
+          "count": 33,
+          "uniques": 20
         }
       ],
-      "totalClones": 390,
-      "uniqueCloners": 175,
+      "totalClones": 416,
+      "uniqueCloners": 186,
       "referrers": [
         {
           "referrer": "Google",
-          "count": 13,
-          "uniques": 9
+          "count": 14,
+          "uniques": 10
         },
         {
           "referrer": "github.com",
@@ -191,13 +191,13 @@
           "uniques": 4
         },
         {
-          "referrer": "search.brave.com",
+          "referrer": "prod.outgoing.prod.webservices.mozgcp.net",
           "count": 5,
-          "uniques": 3
+          "uniques": 4
         },
         {
-          "referrer": "prod.outgoing.prod.webservices.mozgcp.net",
-          "count": 4,
+          "referrer": "search.brave.com",
+          "count": 5,
           "uniques": 3
         },
         {
